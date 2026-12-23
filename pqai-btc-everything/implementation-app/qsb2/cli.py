@@ -164,15 +164,40 @@ def _signing_lock(path):
 
 def _sign_once(a, build):
     path = os.path.realpath(a.file)
+    if not os.path.isfile(path):
+        sys.exit(f'{a.file} does not exist')
     out = _spend_path(path)
     with _signing_lock(path):
-        with open(path) as f: d = json.load(f)
-        if d.get('spent_by'):
-            if d.get('spend_hex') and not os.path.lexists(out):
+        try:
+            with open(path) as f: d = json.load(f)
+        except (OSError, ValueError) as e:
+            sys.exit(f'{a.file} cannot be read as a lock record: {e}')
+        if not isinstance(d, dict):
+            sys.exit(f'{a.file} is not a lock record')
+        spent_by, spend_hex = d.get('spent_by'), d.get('spend_hex')
+        if spent_by is not None and (not isinstance(spent_by, str) or (spent_by and not spent_by.strip())):
+            sys.exit(f'{a.file} has an invalid spent_by marker: refusing to sign')
+        if spend_hex is not None and not isinstance(spend_hex, str):
+            sys.exit(f'{a.file} has an invalid spend_hex record: refusing to sign')
+        if spent_by:
+            if spend_hex and spend_hex.strip() and not os.path.lexists(out):
                 # The vault commit succeeded but publishing the output was interrupted.
-                _atomic_private_write(out, d['spend_hex'] + '\n')
+                raw_hex = spend_hex.strip()
+                try:
+                    raw_bytes = bytes.fromhex(raw_hex) if raw_hex.isascii() and not any(c.isspace() for c in raw_hex) else b''
+                except ValueError:
+                    raw_bytes = b''
+                if not raw_bytes:
+                    sys.exit(f'{a.file} records spend {spent_by}, but its saved spend_hex is corrupt: refusing to restore or sign again')
+                try: parsed_txid = parse_tx(raw_bytes).txid()
+                except Exception: parsed_txid = None
+                if parsed_txid is not None and parsed_txid != spent_by:
+                    sys.exit(f'{a.file} records spend {spent_by}, which disagrees with its saved spend_hex ({parsed_txid}): refusing to restore or sign again')
+                _atomic_private_write(out, raw_hex + '\n')
                 sys.exit(f'restored the previously committed spend to {out}; no new spend was built')
-            sys.exit(f"this lock already has a spend, {d['spent_by']}: a second would show more openings")
+            sys.exit(f"this lock already has a spend, {spent_by}: a second would show more openings")
+        if spend_hex and spend_hex.strip():
+            sys.exit(f'{a.file} already has a saved spend_hex without spent_by: refusing to sign again')
         if os.path.lexists(out):
             sys.exit(f'{out} already exists: refusing to sign again, even without a spent marker')
         with solver.signing_jobs(path):
@@ -500,7 +525,16 @@ def parse_funding(raw, script, output=None):
 
 
 def cmd_legacy_fundtx(a):
-    d = json.load(open(a.file)); lock = _load_legacy(d)
+    path = os.path.realpath(a.file)
+    try:
+        with open(path) as f: d = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f'{a.file} cannot be read as a lock record: {e}')
+    if not isinstance(d, dict):
+        sys.exit(f'{a.file} is not a lock record')
+    if d.get('spent_by') or d.get('spend_hex') or os.path.lexists(_spend_path(path)):
+        sys.exit('this lock already has a spend: refusing to fund a one-time lock again')
+    lock = _load_legacy(d)
     txid, n = a.input.split(':')
     if a.input_sats <= 0 or a.value <= 0 or a.fee < 0: sys.exit('--input-sats and --value are in sats, above 0, and --fee is not below 0')
     change = a.input_sats - a.value - a.fee

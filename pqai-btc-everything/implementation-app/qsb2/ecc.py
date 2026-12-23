@@ -163,7 +163,7 @@ def decompress(b):
         return lift_x(int.from_bytes(b[1:], 'big'), b[0] == 3)
     if len(b) == 65 and b[0] == 4:
         pt = (int.from_bytes(b[1:33], 'big'), int.from_bytes(b[33:], 'big'))
-        return pt if (pt[1] ** 2 - pt[0] ** 3 - 7) % P == 0 else None
+        return pt if pt[0] < P and pt[1] < P and (pt[1] ** 2 - pt[0] ** 3 - 7) % P == 0 else None
     return None
 
 

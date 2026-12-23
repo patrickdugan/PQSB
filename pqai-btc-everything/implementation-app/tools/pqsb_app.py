@@ -565,7 +565,16 @@ def _vault_check(k, f):
         try: unsigned = _tx(f['unsigned'])
         except ValueError: return bad('unsigned', 'is not a transaction')
         if unsigned and not any(to == spk for _, to in unsigned.outputs): return bad('unsigned', 'does not pay this vault\'s lock')
-    recorded = d.get('spent_by') if isinstance(d.get('spent_by'), str) else ''
+    raw_spent_by, raw_spend_hex = d.get('spent_by'), d.get('spend_hex')
+    if raw_spent_by is not None and (not isinstance(raw_spent_by, str) or (raw_spent_by and not raw_spent_by.strip())):
+        return bad('lock', 'has an invalid spent_by record')
+    if raw_spend_hex is not None and not isinstance(raw_spend_hex, str):
+        return bad('lock', 'has an invalid spend_hex record')
+    recorded = raw_spent_by or ''
+    if not recorded and raw_spend_hex and raw_spend_hex.strip():
+        return bad('lock', 'holds a spend copy without its spent_by record')
+    if f['spend'] is not None and not _text(f['spend']):
+        return bad('spend', 'is empty')
     try: spend = _tx(f['spend'])
     except ValueError: return bad('spend', 'is not a transaction')
     if spend:
@@ -576,7 +585,7 @@ def _vault_check(k, f):
         if fund and mode == 'legacy': out.update(coin=(fund.txid(), took[1], dict(pays)[took[1]]))
         out.update(spent_by=spend.txid())
     elif recorded:                                  # spent, by its lock's own record: the spend's file is not needed to know
-        kept = d.get('spend_hex') if isinstance(d.get('spend_hex'), str) else ''
+        kept = raw_spend_hex or ''
         try: kept = kept if txm.parse_tx(bytes.fromhex(kept)).txid() == recorded else ''
         except Exception: kept = ''                                                 # noqa: BLE001
         out.update(spent_by=recorded, spend_hex=kept)
@@ -973,7 +982,7 @@ def _paying(t, addr, what, agreed=None, chosen=None):
 
 def not_spent():
     """A vault takes no payment and no step once it has its spend: by its spend's file, or by its lock's own record."""
-    if read_text('spend') or lock_spent(): raise ValueError('this vault\'s spend is built already: start a new vault for another payment')
+    if os.path.lexists(path('spend')) or lock_spent(): raise ValueError('this vault\'s spend is built already: start a new vault for another payment')
 
 
 def legacy_lock_out(raw, agreed=None):

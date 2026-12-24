@@ -31,3 +31,4 @@ public import PQSB.Secp256k1Prime
 public import PQSB.Secp256k1Cert
 public import PQSB.Secp256k1
 public import PQSB.ExtraTags
+public import PQSB.ScriptSoundness

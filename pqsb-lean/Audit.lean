@@ -65,3 +65,19 @@ import PQSB
 #print axioms PQSB.tag424_symbolic_depths
 #print axioms PQSB.tag424_rolls_shape
 #print axioms PQSB.tag424_stack_soundness_arith
+
+-- SegWit byte-length stack soundness & Appendix C.3 stack invariants for Lemma 2
+#print axioms PQSB.ScriptSoundness.eqVerify_digest20_rejects_scriptNum
+#print axioms PQSB.ScriptSoundness.checksig_rejects_original
+#print axioms PQSB.ScriptSoundness.segwit_roll_above_fails
+#print axioms PQSB.ScriptSoundness.rollStack_below_preserves_origCount
+#print axioms PQSB.ScriptSoundness.segwit_cleanup_below_fails
+#print axioms PQSB.ScriptSoundness.segwit_fixed_roll_misses_originals
+#print axioms PQSB.ScriptSoundness.segwit_cleanstack_witness_count
+#print axioms PQSB.ScriptSoundness.segwit_all_layouts_symbolic_isolation
+#print axioms PQSB.ScriptSoundness.segwitVarRun_all_hit_pool
+#print axioms PQSB.ScriptSoundness.legacy_scalar_check_dichotomy
+#print axioms PQSB.ScriptSoundness.legacyBlockSize_eq_forces_all_outside
+#print axioms PQSB.ScriptSoundness.legacy_block_fetch_disjoint
+#print axioms PQSB.ScriptSoundness.legacy_earlier_pull_hits_boundary
+#print axioms PQSB.ScriptSoundness.legacy_aux_selectors_no_witness_pull

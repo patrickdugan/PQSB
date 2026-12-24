@@ -10,7 +10,7 @@ introspection signature of Construction 1. The companion development `introspect
 Theorem 1, as `Introspection.theorem_five`.
 
 - Lean 4.36.0 with Mathlib v4.36.0.
-- 26 Lean files in `PQSB/` (plus `PQSB.lean` and `Audit.lean`).
+- 27 Lean files in `PQSB/` (plus `PQSB.lean` and `Audit.lean`).
 - No `sorry`, no `native_decide`, no added axioms. Every declaration depends on at most the three
   standard axioms `propext`, `Classical.choice` and `Quot.sound`. This was checked over every
   declaration of this project in the `PQSB` namespace with `Lean.collectAxioms`.
@@ -123,6 +123,7 @@ about the earlier lock without pins, which the paper does not contain.
 | Not in the paper: earlier lock without pins and its variant | Fees of 2,698 and 2,965 satoshis | `fees`, conjuncts 2 and 3 | `Resources` |
 | Section 5.2.3–5.2.4, Appendix A (secp256k1 instantiation) | Kernel-checked Pocklington primality proofs for `secpQ` and `secpP`, affine curve `y² = x³ + 7`, 445-step slope-witness certificate proving `secpQ • G = 0` and `2 • R = G`, cubic non-residuacity 2-torsion freeness, concrete `CurveData secpQ Secp256k1Subgroup` (`r.val = secpR`, `c = secpP - secpQ`, `≤ 4`/`≤ 2` fiber bound; cofactor-1 `⟨G⟩ = E(𝔽_p)` is not proved), and unconditional secp256k1 corollaries | `secpQ_prime`, `secpP_prime`, `secpQ_smul_secpG`, `two_smul_secpR_pt`, `secp256k1CurveData_r_val`, `lemma1_secp_unconditional`, `legacy_search_bound_secp_unconditional`, `tag113_forgery_64_unconditional`..`96_unconditional` | `Secp256k1Prime`, `Secp256k1Cert`, `Secp256k1` |
 | Appendix A.4 & `implementation-app` tag layouts | Standalone `Δ_54` (`2^-121.418 < Δ_54 < 2^-121.417`), `AlBllCllllf 224` (`N=113, h=8, c=3, cap=2`, levels 79/87/95), and `AllBlClllllf 424` (`N=82, h=9, c=3, cap=4`, levels 77/85/93): pool rules, depth equivalence, permutation invariants, forgery bounds, resources, cross-check vectors, and kernel-checked symbolic fixed-depth runs (`tag224SymRun`, `tag424SymRun`) | `Delta_54`, `tag224PoolRun_perm`, `tag224_targets`, `tag224_forgery_79`/`87`/`95`, `tag224_resources`, `tag224_vectors`, `tag224_symbolic_depths`, `tag224_stack_soundness_arith`, `tag424PoolRun_perm`, `tag424_targets`, `tag424_forgery_77`/`85`/`93`, `tag424_packing_condition`, `tag424_raw_nonce_counts`, `tag424_resources`, `tag424_vectors`, `tag424_symbolic_depths`, `tag424_stack_soundness_arith` | `ExtraTags` |
+| Appendix D ("Stack soundness") & Appendix C.3 (stack invariants for Lemma 2, `lem:impl`) | Byte-length-aware SegWit stack model (`≤ 4`-byte `CScriptNum`, 20-byte digests/originals, 33/65-byte pubkeys, `CLEANSTACK`) connected to `tag113SymRun`/`tag224SymRun`/`tag424SymRun` plus executable multi-step variable-`OP_ROLL` transition soundness (`SegWitVarRun`); PQSB-legacy scalar-check dichotomy, executable collected-signature block loop (`legacyBlockSize`), and exact Appendix C.3 retained-signature boundary recurrence (`d_{j+1} = d_j - 1 - δ_j`) proving both `d_k ∈ {0,-1}` and `r_t = 1` failure mechanisms | `segwit_roll_above_fails`, `segwit_cleanup_below_fails`, `segwit_fixed_roll_misses_originals`, `segwit_cleanstack_witness_count`, `segwit_all_layouts_symbolic_isolation`, `segwitVarRun_all_hit_pool`, `legacy_scalar_check_dichotomy`, `legacyBlockSize_eq_forces_all_outside`, `legacy_block_fetch_disjoint`, `legacy_earlier_pull_hits_boundary`, `legacy_aux_selectors_no_witness_pull` | `ScriptSoundness` |
 
 ### Lemma 1 as stated in Lean
 
@@ -203,13 +204,16 @@ paper's informal statement have to be compared by a reader.
   `(Q+1) ∏ α_i` (Step 3).
 - **Proposition 1** (commit-and-reveal signatures, Section 4.2) is proved in `introspection-lean`
   for plain commitments, not here.
-- **Lemma 2** (Implementation soundness, Appendix C.3) and the stack-soundness argument for
-  PQSB-segwit (Appendix D, "Stack soundness"). Both need a formal semantics of the
-  Bitcoin Script interpreter (stack operations, `CHECKMULTISIG`, `CHECKSIG` pubkey parsing,
-  `CLEANSTACK`, signature hashing with `FindAndDelete` and `CODESEPARATOR`). Only the
-  depth/margin arithmetic and symbolic stack-layout invariants that those arguments rely on
-  are checked (`legacy_depths`, `legacy_boundary`, `ppt_symbolic_depths`,
-  `ppt_stack_soundness_arith`, and the resource counts of both constructions).
+- **Full Bitcoin Core consensus Script interpreter equivalence** (byte-level opcode VM,
+  `FindAndDelete`, `OP_CODESEPARATOR`, strict-DER signature parser, consensus
+  `CHECKMULTISIG`/`CHECKSIG` sighash serialization, and the unpinned `w_h` witness-number
+  edge case when `u_h = 0`): `ScriptSoundness.lean` formalizes an abstract byte-length-aware
+  stack model connecting directly to `tag113SymRun`/`tag224SymRun`/`tag424SymRun`, proves
+  executable multi-step variable-`OP_ROLL` pool isolation (`segwitVarRun_all_hit_pool`), and
+  proves the Appendix C.3 PQSB-legacy block-size and retained-signature boundary invariants
+  (`legacyBlockSize_eq_forces_all_outside`, `legacy_earlier_pull_hits_boundary`,
+  `legacy_aux_selectors_no_witness_pull`), rather than a bit-exact Bitcoin Core interpreter.
+  Quantum/QROM security and computational hardness also remain explicitly open.
 - **PQSB-segwit**: the Monte Carlo fractions `p_val ≈ 0.5118` and `f ≈ 0.6397` (`μ = 1`) /
   `0.8840` (`μ = 2`) for the 113-commitment lock (`0.4351`, `0.5722` and `0.8547` for the
   earlier 105-commitment layout, and the earlier `0.95` factor for the 79-commitment layout); consensus Script interpreter execution of the pool rule; and hashes
@@ -260,3 +264,4 @@ paper's informal statement have to be compared by a reader.
 | `Secp256k1Cert.lean` | 445-step zero-subtraction affine slope-witness certificate data for `secpQ • G = 0` and `2 • R = G` |
 | `Secp256k1.lean` | concrete secp256k1 curve `y² = x³ + 7`, cubic non-residuacity 2-torsion freeness, `Secp256k1Subgroup`, `secp256k1CurveData : CurveData secpQ Secp256k1Subgroup`, and unconditional secp256k1 corollaries |
 | `ExtraTags.lean` | standalone `Delta_54`, `AlBllCllllf 224` (79/87/95-bit, `N=113, h=8, cap=2`), and `AllBlClllllf 424` (77/85/93-bit, `N=82, h=9, cap=4`) |
+| `ScriptSoundness.lean` | byte-length-aware SegWit Script stack soundness (`tag113SymRun`/`tag224SymRun`/`tag424SymRun` + executable `SegWitVarRun`, Appendix D items 1–3) and Appendix C.3 PQSB-legacy block-size & retained-signature boundary invariants for Lemma 2 (`lem:impl`) |

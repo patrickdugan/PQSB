@@ -53,9 +53,9 @@ import Introspection.Retry.Uniform
       bounds live in `ℝ≥0∞` where `0⁻¹ = ⊤`, obtaining a meaningful finite uniform bound
       requires a strictly positive success lower bound (`0 < θ`) and `Fintype.card R > 0`;
       taking `θ = 0` makes the right-hand side `⊤` and yields a vacuous inequality.
-    - Passing to the unbounded limit `T → ∞` and instantiating Theorem 2 with a concrete
-      PQSB protocol (beyond the toy sanity fixtures in `Script/Toy.lean` and
-      `Script/RetrySanity.lean`) remain separate open gaps.
+    - This module formalizes finite caps `T ≥ 1`; passing to the unbounded limit `T → ∞`
+      and concrete PQSB protocol instantiations (beyond the toy sanity fixtures in
+      `Script/Toy.lean` and `Script/RetrySanity.lean`) are separated into follow-up modules.
 
     **Scope / non-claims:**
     This file proves classical, finite-domain probability inequalities in `ℝ≥0∞`. It does
@@ -1430,7 +1430,8 @@ theorem unforgeable_expected (sim : Simulator X V P N S t G W) (α Γ θ : ℝ�
     `Adv(T, A) ≤ Γ * Adv_base(B₁) + (1 - θ)^T * Adv_base(B₂) + (Qc/θ + 1/θ²)/|R| + (Qc + 1)*α`.
     The nonce term is independent of `T`, and the timeout term decays as `(1 - θ)^T`.
     Meaningful finite bounds require `0 < θ` (and `Fintype.card R > 0`), since `0⁻¹ = ⊤` in
-    `ℝ≥0∞` makes the `θ = 0` case vacuous; the unbounded limit `T → ∞` is not formalized. -/
+    `ℝ≥0∞` makes the `θ = 0` case vacuous; the unbounded limit `T → ∞` is formalized
+    separately. -/
 theorem unforgeable_uniform (sim : Simulator X V P N S t G W) (α Γ θ : ℝ≥0∞)
     (hα : c.ForgerBound α) (hΓ : c.Simulatable sim Γ)
     (hθ : ∀ H, ∀ k ∈ support (c.base.keygen H),

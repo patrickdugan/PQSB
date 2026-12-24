@@ -9,32 +9,49 @@ import Introspection.Script.Unbounded
     - a public challenge `w : W` (queried via `.pub (m, ρ)`), and
     - secret-indexed oracle values `f : U → Wh` (queried point-by-point via `.hid (m, ρ) u`).
 
-    Given the public key `pk` and a released payload `g`, only the subset `vis pk g : Set U`
-    of indices is computable from `(pk, g)`; every `u ∉ vis pk g` is a *hidden input* of the
-    signing round. A search simulator only needs to simulate `(g, w)` together with the visible
-    slice `f|_{vis pk g}` (`SimulatableVis`).
+    In a real signing round on `(H, k, w, f)`:
+    - `used H k w : Set U` is the (possibly secret-dependent) subset of hidden-oracle inputs
+      actually inspected by `search H k w f` (`search_congr`),
+    - `vis (pk k) g w : Set U` is the subset of inputs computable from `(pk k, g, w)`,
+    - the **hidden inputs** of the signing round are specifically
+      `used H k w \ vis (pk k) g w` — inputs that the signer actually read during `search`
+      and that are not revealed by `(pk k, g, w)`.
 
-    Proof structure (matching Appendix F word-for-word, reusing `Construction.step1_stopped`,
+    A search simulator only needs to simulate `(g, w)` together with the visible slice
+    `f|_{vis (pk k) g w}` (`SimulatableVis`). Querying an input `u ∉ used H k w` that the
+    signer never read does *not* trigger `Bad_hid`: because `f` on `U \ (used ∪ vis)` is
+    independent of `search H k w f` and of `f|_{vis}`, swapping `f` with an independent
+    background table `f_bg` outside `used H k w ∪ vis (pk k) g w` is an exact involution
+    preserving `search` (`swapOff_involutive`), leaving only `u ∈ used H k w \ vis (pk k) g w`
+    distinguishable between the real round and the visible-only patched game (`patchVis`).
+
+    Proof structure (matching Appendix F, reusing `Construction.step1_stopped`,
     `Construction.badUpto_uniform_bound`, `Construction.step3`, and `Construction.unboundedAdvantage`
-    via the projection `toConstruction` onto `W' = W × (U → Wh)`):
+    via `toConstruction` onto `W' = W × (U → Wh)`):
     1. **Step 1 & Step 3:** Inherited directly from `toConstruction` via `HiddenTree.toFull`.
-    2. **Step 2 (hidden-input resampling via `patchVis`):** Leaving `hchal ((m, ρ), u)` unpatched
-       (equal to the independent background table) for all hidden inputs `u ∉ vis pk g` leaves
-       the adversary's second-phase execution unchanged unless it queries some hidden input
-       (`hidBad`). Both `badHVis` and `hidBad` depend on the round's `f` *only* on `vis pk g`,
-       so `SimulatableVis` applies directly to their disjunction, yielding:
-         `Pr[badH] ≤ Γ * (Adv_base(B₁) + Pr_sim[hidBad]) + (1 - θ)^T * Adv_base(B₂)`.
+    2. **Step 2 (involution + hidden-input resampling via `patchVis`):**
+       - Swap `(f, f_bg)` outside `used H k w ∪ vis (pk k) g w` (`swapOff_involutive`),
+         replacing `patch` by `patchUsed` with identical probability.
+       - Compare `patchUsed` against `patchVis` (which uses `f` on `vis` and `f_bg` off `vis`):
+         the adversary's second-phase execution is identical unless it queries some hidden input
+         `u ∈ used H k w \ vis (pk k) g w` (`hidBad`).
+       - Both `badHVis` and `hidBad` depend on `f` *only* on `vis (pk k) g w`, so
+         `SimulatableVis` applies directly to their disjunction, yielding:
+           `Pr[badH] ≤ Γ * (Adv_base(B₁) + Pr_sim[hidBad]) + (1 - θ)^T * Adv_base(B₂)`.
     3. **Finite-cap and unbounded `T → ∞` theorems:**
        - `unforgeable_hiding_uniform`: finite cap `T ≥ 1`, carrying `Γ * (Adv(B₁) + ε_hid) + (1 - θ)^T * Adv(B₂)`.
        - `unforgeable_hiding_unbounded`: unbounded `T → ∞` limit under `0 < θ`, eliminating `B₂`
          and yielding `Γ * (Adv(B₁) + ε_hid) + (Qc/θ + 1/θ²)/|R| + (Qc + 1)*α`.
        - `retry_compose_hiding_budgeted` and `retry_compose_hiding_unbounded_budgeted`:
-         query-budgeted versions using `simReduction_within` and `botReduction_within`.
+         query-budgeted versions using `simReductionVis_within` and `botReductionVis_within`.
        - `ofConstruction`: embeds any ordinary `Script.Construction` with `U = Empty`, `ε_hid = 0`.
-       - `HiddenToy`: concrete nontrivial instantiation with `U = Fin 2` and explicit nonzero `ε_hid`.
+       - `HiddenToy`: non-vacuous PQB-style fixture with secret `k : Fin 2`, `used _ k _ = {k}`,
+         `vis = ∅`, honest completeness (`honest_verifies`), `α = 1/2`, and exact
+         `ε_hid = 1/2 ∈ (0, 1)` for a `Qc = 1` probing adversary.
 
-    This module proves classical probability inequalities in `ℝ≥0∞`; it makes no
-    computational-hardness or quantum-security claim. -/
+    This module proves classical probability inequalities in `ℝ≥0∞` in the classical random-oracle
+    model; computational hardness, quantum/QROM security, and Bitcoin Core Script interpreter
+    equivalence remain explicitly open. -/
 namespace Introspection.Script
 open OracleComp OracleSpec Malleable
 open scoped ENNReal Topology
@@ -86,7 +103,7 @@ theorem toFull_run (H : X → V) (tab : L → W × (U → Wh)) (s : HiddenStrate
   | hid l u next ih => exact ih _
   | hash x next ih => exact ih _
 
-/-- If two tables agree on all public values `tab l |>.1` and on every hidden query `(l, u)`
+/-- If two tables agree on all public values `(tab l).1` and on every hidden query `(l, u)`
     actually issued by `s` under `tab`, then `s` produces the same output and hidden-query
     trace under both tables. -/
 theorem run_congr_hid (H : X → V) (tab tab' : L → W × (U → Wh))
@@ -242,20 +259,24 @@ def HiddenAdversary.toFull {X V P M R W U Wh G : Type}
     Adversary X V P M R (W × (U → Wh)) G := fun p =>
   HiddenTree.toFull <$> adv p
 
-/-! ## 2. `HiddenConstruction` and visible-only `SimulatableVis` -/
+/-! ## 2. `HiddenConstruction`, involution off `used ∪ vis`, and `SimulatableVis` -/
 
 /-- Construction 2 generalized with hidden oracle inputs `U → Wh` (Paper Definition 5):
-    - `search` may inspect both the public challenge `w : W` and the full slice `f : U → Wh`.
-    - `vis p g : Set U` specifies the indices computable from `(p, g)`; all `u ∉ vis p g`
-      are hidden inputs of the signing round.
-    - `check_vis` ensures verification only reads visible inputs `vis p g`. -/
+    - `used H k w : Set U` is the (possibly secret-dependent) subset of hidden-oracle inputs
+      read by `search H k w f` (`search_congr`).
+    - `vis p g w : Set U` is the subset of inputs computable from `(p, g, w)`.
+    - The hidden inputs of a signing round are `used H k w \ vis (pk k) g w`.
+    - `check_vis` records that public verification only inspects visible inputs `vis p g w`. -/
 structure HiddenConstruction (X V K P N S : Type) (t : Nat) (W U Wh G : Type) where
   base : Malleable.Scheme X V K P N S t
   search : (X → V) → K → W → (U → Wh) → Option G
+  used : (X → V) → K → W → Set U
+  search_congr : ∀ H k w f₁ f₂, (∀ u ∈ used H k w, f₁ u = f₂ u) →
+    search H k w f₁ = search H k w f₂
   baseOf : G → (Fin t → N) × (Fin t → S)
-  vis : P → G → Set U
+  vis : P → G → W → Set U
   check : P → W → (U → Wh) → G → Bool
-  check_vis : ∀ p w f₁ f₂ g, (∀ u ∈ vis p g, f₁ u = f₂ u) → check p w f₁ g = check p w f₂ g
+  check_vis : ∀ p w f₁ f₂ g, (∀ u ∈ vis p g w, f₁ u = f₂ u) → check p w f₁ g = check p w f₂ g
   search_sign : ∀ H k w f g, search H k w f = some g →
     (baseOf g).2 = fun i => base.sign H k i ((baseOf g).1 i)
 
@@ -273,26 +294,86 @@ def toConstruction : Construction X V K P N S t (W × (U → Wh)) G where
   check p wf g := hc.check p wf.1 wf.2 g
   search_sign H k wf g h := hc.search_sign H k wf.1 wf.2 g h
 
+/-- Coordinates retained from `f` (rather than swapped with an independent background `f_bg`):
+    `used H k w ∪ vis (pk k) g w` when `search H k w f = some g`, and `used H k w` otherwise. -/
+def keepSet (H : X → V) (k : K) (w : W) (f : U → Wh) : Set U :=
+  hc.used H k w ∪ match hc.search H k w f with
+    | none => ∅
+    | some g => hc.vis (hc.base.pk k) g w
+
+/-- Coordinate-swap involution on `(U → Wh) × (U → Wh)`: leaves `(f, f_bg)` intact on
+    `keepSet H k w f` and swaps `f u ↔ f_bg u` on all unused, non-visible inputs
+    `u ∉ keepSet H k w f`. -/
+noncomputable def swapOff (H : X → V) (k : K) (w : W) (p : (U → Wh) × (U → Wh)) :
+    (U → Wh) × (U → Wh) :=
+  open Classical in
+  (fun u => if u ∈ hc.keepSet H k w p.1 then p.1 u else p.2 u,
+   fun u => if u ∈ hc.keepSet H k w p.1 then p.2 u else p.1 u)
+
+theorem swapOff_search (H : X → V) (k : K) (w : W) (p : (U → Wh) × (U → Wh)) :
+    hc.search H k w (hc.swapOff H k w p).1 = hc.search H k w p.1 := by
+  classical
+  refine hc.search_congr H k w _ _ fun u hu => ?_
+  have hmem : u ∈ hc.keepSet H k w p.1 := Or.inl hu
+  simp [swapOff, hmem]
+
+theorem swapOff_keepSet (H : X → V) (k : K) (w : W) (p : (U → Wh) × (U → Wh)) :
+    hc.keepSet H k w (hc.swapOff H k w p).1 = hc.keepSet H k w p.1 := by
+  unfold keepSet
+  rw [hc.swapOff_search]
+
+theorem swapOff_involutive (H : X → V) (k : K) (w : W) :
+    Function.Involutive (hc.swapOff H k w) := by
+  classical
+  intro p
+  have hks := hc.swapOff_keepSet H k w p
+  refine Prod.ext (funext fun u => ?_) (funext fun u => ?_)
+  · change (if u ∈ hc.keepSet H k w (hc.swapOff H k w p).1 then (hc.swapOff H k w p).1 u else (hc.swapOff H k w p).2 u) = p.1 u
+    rw [hks]
+    dsimp only [swapOff]
+    by_cases hu : u ∈ hc.keepSet H k w p.1 <;> simp [hu]
+  · change (if u ∈ hc.keepSet H k w (hc.swapOff H k w p).1 then (hc.swapOff H k w p).2 u else (hc.swapOff H k w p).1 u) = p.2 u
+    rw [hks]
+    dsimp only [swapOff]
+    by_cases hu : u ∈ hc.keepSet H k w p.1 <;> simp [hu]
+
+theorem swapOff_bijective (H : X → V) (k : K) (w : W) :
+    Function.Bijective (hc.swapOff H k w) :=
+  (hc.swapOff_involutive H k w).bijective
+
 /-- Visible-only patching at `(m, ρ)`: patches the public challenge `w` and the hidden-oracle
-    entries on `vis (pk k) g`, while leaving every hidden input `u ∉ vis (pk k) g` untouched
-    at its independent background table value `(tab (m, ρ)).2 u`. -/
+    entries on `vis (pk k) g w`, while filling every `u ∉ vis (pk k) g w` from an independent
+    uniform slice `f_bg : U → Wh`. -/
 noncomputable def patchVis [DecidableEq M] [DecidableEq R] (p : P)
-    (tab : M × R → W × (U → Wh)) (m : M) :
+    (tab : M × R → W × (U → Wh)) (f_bg : U → Wh) (m : M) :
     Option (R × G × (W × (U → Wh))) → M × R → W × (U → Wh)
   | none => tab
   | some (ρ, g, wf) =>
     open Classical in
     Function.update tab (m, ρ)
-      (wf.1, fun u => if u ∈ hc.vis p g then wf.2 u else (tab (m, ρ)).2 u)
+      (wf.1, fun u => if u ∈ hc.vis p g wf.1 then wf.2 u else f_bg u)
+
+/-- Intermediate patching at `(m, ρ)` after `swapOff`: uses `wf.2` on
+    `used H k wf.1 ∪ vis (pk k) g wf.1` and `f_bg` outside that set. Differs from `patchVis`
+    **only** on the true hidden-input set `used H k wf.1 \ vis (pk k) g wf.1`. -/
+noncomputable def patchUsed [DecidableEq M] [DecidableEq R] (H : X → V) (k : K)
+    (tab : M × R → W × (U → Wh)) (f_bg : U → Wh) (m : M) :
+    Option (R × G × (W × (U → Wh))) → M × R → W × (U → Wh)
+  | none => tab
+  | some (ρ, g, wf) =>
+    open Classical in
+    Function.update tab (m, ρ)
+      (wf.1, fun u => if u ∈ hc.used H k wf.1 ∪ hc.vis (hc.base.pk k) g wf.1
+                      then wf.2 u else f_bg u)
 
 /-- An event `E` on `(g, (w, f))` is visible-invariant under `p` if it depends on `f` only
-    on `vis p g`. -/
+    on `vis p g w`. -/
 def VisInvariant (p : P) (E : Set (G × (W × (U → Wh)))) : Prop :=
-  ∀ g w f₁ f₂, (∀ u ∈ hc.vis p g, f₁ u = f₂ u) → ((g, (w, f₁)) ∈ E ↔ (g, (w, f₂)) ∈ E)
+  ∀ g w f₁ f₂, (∀ u ∈ hc.vis p g w, f₁ u = f₂ u) → ((g, (w, f₁)) ∈ E ↔ (g, (w, f₂)) ∈ E)
 
 /-- **Definition 5 (with hidden inputs):** the search is `Γ`-simulatable on visible outcomes.
     Unlike `Construction.Simulatable`, `dominates` is only required for visible-invariant
-    events `E` (events that do not inspect hidden inputs `u ∉ vis (pk k) g`). -/
+    events `E` (events that depend on `f` only through `vis (pk k) g w`). -/
 structure SimulatableVis [SampleableType W] [SampleableType (U → Wh)]
     (sim : Simulator X V P N S t G (W × (U → Wh))) (Γ : ℝ≥0∞) : Prop where
   requests : ∀ H k, ∀ s ∈ support (sim (hc.base.pk k)),
@@ -303,93 +384,135 @@ structure SimulatableVis [SampleableType W] [SampleableType (U → Wh)]
       Γ * Pr{let wf ← $ᵗ (W × (U → Wh))}[(hc.search H k wf.1 wf.2).isSome] *
         Pr{let s ← sim (hc.base.pk k)}[∃ o ∈ hc.toConstruction.simOut H k s, o ∈ E]
 
-/-- `Bad_hid` in the visible-patched game: after receiving a signing reply `(ρ, g)` on `m`,
-    the adversary queries the hidden-input oracle at `((m, ρ), u)` for some hidden input
-    `u ∉ vis (pk k) g`. -/
-def hidBad [DecidableEq M] [DecidableEq R] (H : X → V) (tab : M × R → W × (U → Wh)) (k : K)
-    (a : HiddenTree X V M R W U Wh G) (r : Option (R × G × (W × (U → Wh)))) : Prop :=
+/-- `Bad_hid` in the visible-patched game (Definition 5 / Appendix F): after receiving a signing
+    reply `(ρ, g)` on `m`, the adversary queries the hidden-input oracle at `((m, ρ), u)` for
+    some **hidden input** `u ∈ used H k w \ vis (pk k) g w` — i.e., an input actually inspected
+    by `search` that is not visible from `(pk k, g, w)`. -/
+def hidBad [DecidableEq M] [DecidableEq R] (H : X → V) (tab : M × R → W × (U → Wh))
+    (f_bg : U → Wh) (k : K) (a : HiddenTree X V M R W U Wh G)
+    (r : Option (R × G × (W × (U → Wh)))) : Prop :=
   match a.run H tab, r with
   | .request m next, some (ρ, g, wf) =>
     ∃ u, ((m, ρ), u) ∈ (next (some (ρ, g))).hidQueries H
-        (hc.patchVis (hc.base.pk k) tab m (some (ρ, g, wf))) ∧
-      u ∉ hc.vis (hc.base.pk k) g
+        (hc.patchVis (hc.base.pk k) tab f_bg m (some (ρ, g, wf))) ∧
+      u ∈ hc.used H k wf.1 ∧
+      u ∉ hc.vis (hc.base.pk k) g wf.1
   | _, _ => False
 
-/-- `Bad_H` evaluated under `patchVis` (with hidden inputs resampled / left at background). -/
-def badHVis [DecidableEq M] [DecidableEq R] (H : X → V) (tab : M × R → W × (U → Wh)) (k : K)
-    (a : HiddenTree X V M R W U Wh G) (r : Option (R × G × (W × (U → Wh)))) : Prop :=
+/-- `Bad_H` evaluated under `patchVis` (with all non-visible inputs answered from `f_bg`). -/
+def badHVis [DecidableEq M] [DecidableEq R] (H : X → V) (tab : M × R → W × (U → Wh))
+    (f_bg : U → Wh) (k : K) (a : HiddenTree X V M R W U Wh G)
+    (r : Option (R × G × (W × (U → Wh)))) : Prop :=
   match a.run H tab with
   | .output _ _ g => hc.base.verify H (hc.base.pk k) (hc.baseOf g).1 (hc.baseOf g).2 = true
   | .request m next =>
-    let out := (next (pub r)).run H (hc.patchVis (hc.base.pk k) tab m r)
+    let out := (next (pub r)).run H (hc.patchVis (hc.base.pk k) tab f_bg m r)
     hc.base.verify H (hc.base.pk k) (hc.baseOf out.2.2).1 (hc.baseOf out.2.2).2 = true ∧
       hc.baseOf out.2.2 ∉ hc.base.mall H (hc.base.pk k) (hc.toConstruction.released r)
 
-/-- Key resampling lemma (Appendix F): if `Bad_H` holds under the full patched table `patch`,
-    then either `Bad_H` already holds under the visible-only patched table `patchVis`, OR
-    the adversary queries a hidden input (`hidBad`) under `patchVis`. -/
-theorem badH_imp_badHVis_or_hidBad [DecidableEq M] [DecidableEq R]
-    (H : X → V) (tab : M × R → W × (U → Wh)) (k : K)
+/-- `Bad_H` evaluated under `patchUsed` (after swapping unused non-visible coordinates with `f_bg`). -/
+def badHUsed [DecidableEq M] [DecidableEq R] (H : X → V) (tab : M × R → W × (U → Wh))
+    (f_bg : U → Wh) (k : K) (a : HiddenTree X V M R W U Wh G)
+    (r : Option (R × G × (W × (U → Wh)))) : Prop :=
+  match a.run H tab with
+  | .output _ _ g => hc.base.verify H (hc.base.pk k) (hc.baseOf g).1 (hc.baseOf g).2 = true
+  | .request m next =>
+    let out := (next (pub r)).run H (hc.patchUsed H k tab f_bg m r)
+    hc.base.verify H (hc.base.pk k) (hc.baseOf out.2.2).1 (hc.baseOf out.2.2).2 = true ∧
+      hc.baseOf out.2.2 ∉ hc.base.mall H (hc.base.pk k) (hc.toConstruction.released r)
+
+/-- Key resampling lemma (Appendix F): `patchUsed` and `patchVis` differ *only* on
+    `used H k w \ vis (pk k) g w`, so `badHUsed` implies `badHVis ∨ hidBad`. -/
+theorem badHUsed_imp_badHVis_or_hidBad [DecidableEq M] [DecidableEq R]
+    (H : X → V) (tab : M × R → W × (U → Wh)) (f_bg : U → Wh) (k : K)
     (a : HiddenTree X V M R W U Wh G) (r : Option (R × G × (W × (U → Wh))))
-    (h : hc.toConstruction.badH H tab k a.toFull r) :
-    hc.badHVis H tab k a r ∨ hc.hidBad H tab k a r := by
-  by_cases hhid : hc.hidBad H tab k a r
+    (h : hc.badHUsed H tab f_bg k a r) :
+    hc.badHVis H tab f_bg k a r ∨ hc.hidBad H tab f_bg k a r := by
+  by_cases hhid : hc.hidBad H tab f_bg k a r
   · exact Or.inr hhid
   · left
-    unfold Construction.badH at h
-    rw [HiddenTree.toFull_run] at h
+    unfold badHUsed at h
     unfold badHVis
     cases hp : a.run H tab with
     | output m ρ g =>
-      simpa only [hp, HiddenMove.toFull, toConstruction] using h
+      simpa only [hp] using h
     | request m next =>
-      simp only [hp, HiddenMove.toFull, HiddenStrategy.toFull_run] at h
+      simp only [hp] at h ⊢
       cases r with
       | none =>
-        simp only [patchVis, patch, pub, Option.map_none] at h ⊢
+        simp only [patchVis, patchUsed, pub, Option.map_none] at h ⊢
         exact h
       | some rgw =>
         rcases rgw with ⟨ρ, g, w, f⟩
         unfold hidBad at hhid
         simp only [hp, not_exists, not_and, not_not] at hhid
-        have hpub : ∀ l, (patch tab m (some (ρ, g, w, f)) l).1 =
-            (hc.patchVis (hc.base.pk k) tab m (some (ρ, g, w, f)) l).1 := by
+        have hpub : ∀ l, (hc.patchUsed H k tab f_bg m (some (ρ, g, w, f)) l).1 =
+            (hc.patchVis (hc.base.pk k) tab f_bg m (some (ρ, g, w, f)) l).1 := by
           intro l
           by_cases hl : l = (m, ρ)
-          · subst hl; simp [patch, patchVis]
-          · simp [patch, patchVis, Function.update_of_ne hl]
+          · subst hl; simp [patchUsed, patchVis]
+          · simp [patchUsed, patchVis, Function.update_of_ne hl]
         have hhq : ∀ q ∈ (next (some (ρ, g))).hidQueries H
-              (hc.patchVis (hc.base.pk k) tab m (some (ρ, g, w, f))),
-            (patch tab m (some (ρ, g, w, f)) q.1).2 q.2 =
-              (hc.patchVis (hc.base.pk k) tab m (some (ρ, g, w, f)) q.1).2 q.2 := by
+              (hc.patchVis (hc.base.pk k) tab f_bg m (some (ρ, g, w, f))),
+            (hc.patchUsed H k tab f_bg m (some (ρ, g, w, f)) q.1).2 q.2 =
+              (hc.patchVis (hc.base.pk k) tab f_bg m (some (ρ, g, w, f)) q.1).2 q.2 := by
           intro q hq
           by_cases hl : q.1 = (m, ρ)
-          · have hu : q.2 ∈ hc.vis (hc.base.pk k) g := by
-              apply hhid q.2
-              rw [← hl]; exact hq
-            rw [hl]
-            simp [patch, patchVis, hu]
-          · simp [patch, patchVis, Function.update_of_ne hl]
+          · rw [hl]
+            by_cases hvis : q.2 ∈ hc.vis (hc.base.pk k) g w
+            · have hunion : q.2 ∈ hc.used H k w ∪ hc.vis (hc.base.pk k) g w := Or.inr hvis
+              simp [patchUsed, patchVis, hvis, hunion]
+            · have hnotused : q.2 ∉ hc.used H k w := fun hused =>
+                hvis (hhid q.2 (by rw [← hl]; exact hq) hused)
+              have hnotunion : q.2 ∉ hc.used H k w ∪ hc.vis (hc.base.pk k) g w := by
+                rintro (h1 | h2)
+                · exact hnotused h1
+                · exact hvis h2
+              simp [patchUsed, patchVis, hvis, hnotunion]
+          · simp [patchUsed, patchVis, Function.update_of_ne hl]
         have hcongr := HiddenStrategy.run_congr_hid H
-          (hc.patchVis (hc.base.pk k) tab m (some (ρ, g, w, f)))
-          (patch tab m (some (ρ, g, w, f)))
+          (hc.patchVis (hc.base.pk k) tab f_bg m (some (ρ, g, w, f)))
+          (hc.patchUsed H k tab f_bg m (some (ρ, g, w, f)))
           (next (some (ρ, g))) hpub hhq
         simp only [pub, Option.map_some] at h ⊢
         rw [← hcongr.1]
         exact h
 
-/-- The visible-patched base adversary `B₁` for `HiddenConstruction`: like `simTree`, but
-    only patches `tab (m, ρ)` on the visible inputs `vis (pk k) g`, leaving hidden inputs at
-    the independent background table `tab`. -/
+/-- When `search H k w f = some g`, patching with `(w, (swapOff H k w (f, f_bg)).1)` coincides
+    with `patchUsed H k tab f_bg m (some (ρ, g, (w, f)))`. -/
+private theorem badH_swapOff_eq_badHUsed [DecidableEq M] [DecidableEq R]
+    (H : X → V) (tab : M × R → W × (U → Wh)) (f_bg : U → Wh) (k : K)
+    (a : HiddenTree X V M R W U Wh G) (ρ : R) (g : G) (w : W) (f : U → Wh)
+    (hsearch : hc.search H k w f = some g) :
+    hc.toConstruction.badH H tab k a.toFull (some (ρ, g, (w, (hc.swapOff H k w (f, f_bg)).1))) ↔
+      hc.badHUsed H tab f_bg k a (some (ρ, g, (w, f))) := by
+  classical
+  unfold Construction.badH badHUsed
+  rw [HiddenTree.toFull_run]
+  cases hp : a.run H tab with
+  | output m ρ' g' => simp [HiddenMove.toFull, toConstruction]
+  | request m next =>
+    simp only [HiddenMove.toFull, HiddenStrategy.toFull_run, pub, Option.map_some,
+      Construction.released]
+    have htab : patch tab m (some (ρ, g, (w, (hc.swapOff H k w (f, f_bg)).1))) =
+        hc.patchUsed H k tab f_bg m (some (ρ, g, (w, f))) := by
+      unfold patch patchUsed swapOff keepSet
+      simp only [hsearch]
+    rw [htab]
+    exact Iff.rfl
+
+/-- The visible-patched base adversary `B₁` for `HiddenConstruction`: patches `tab (m, ρ)`
+    only on `vis (pk k) g w` and fills all non-visible coordinates from an independent uniform
+    slice `f_bg`. -/
 noncomputable def simTreeVis [DecidableEq M] [DecidableEq R] (p : P)
-    (tab : M × R → W × (U → Wh)) (ρ : R)
+    (tab : M × R → W × (U → Wh)) (f_bg : U → Wh) (ρ : R)
     (s : SimTree X V N S t (G × (W × (U → Wh))))
     (a : HiddenTree X V M R W U Wh G) : Malleable.Tree X V N S t :=
   a.toFull.toBase tab fun
     | .output m ρ' g => hc.toConstruction.outTree (m, ρ', g)
     | .request m next => s.toBase fun o =>
         (next (some (ρ, o.1))).toBase
-          (hc.patchVis p tab m (some (ρ, o.1, o.2)))
+          (hc.patchVis p tab f_bg m (some (ρ, o.1, o.2)))
           hc.toConstruction.outTree
 
 /-- The base adversary `B₁` for `HiddenConstruction`. -/
@@ -399,9 +522,10 @@ noncomputable def simReductionVis [Fintype M] [Fintype R] [DecidableEq M] [Decid
     (adv : HiddenAdversary X V P M R W U Wh G) : Malleable.Adversary X V P N S t := fun p => do
   let a ← adv p
   let tab ← $ᵗ (M × R → W × (U → Wh))
+  let f_bg ← $ᵗ (U → Wh)
   let ρ ← $ᵗ R
   let s ← sim p
-  return hc.simTreeVis p tab ρ s a
+  return hc.simTreeVis p tab f_bg ρ s a
 
 /-- The timeout base adversary `B₂` for `HiddenConstruction`. -/
 noncomputable def botReductionVis [Fintype M] [Fintype R] [DecidableEq M] [DecidableEq R]
@@ -410,11 +534,11 @@ noncomputable def botReductionVis [Fintype M] [Fintype R] [DecidableEq M] [Decid
   hc.toConstruction.botReduction adv.toFull
 
 theorem simTreeVis_within [DecidableEq M] [DecidableEq R] (p : P)
-    (tab : M × R → W × (U → Wh)) (ρ : R)
+    (tab : M × R → W × (U → Wh)) (f_bg : U → Wh) (ρ : R)
     (s : SimTree X V N S t (G × (W × (U → Wh))))
     (a : HiddenTree X V M R W U Wh G) (Qh Qs : Nat)
     (ha : a.HashWithin Qh) (hs : s.Within Qs) :
-    (hc.simTreeVis p tab ρ s a).Within (Qh + Qs) := by
+    (hc.simTreeVis p tab f_bg ρ s a).Within (Qh + Qs) := by
   refine Strategy.toBase_within tab _ Move.HashWithin Qs ?_ (HiddenTree.toFull a) Qh
     (HiddenTree.toFull_hashWithin ha)
   intro out q hout
@@ -435,8 +559,8 @@ theorem simReductionVis_within [Fintype M] [Fintype R] [DecidableEq M] [Decidabl
     ∀ p, ∀ b ∈ support (hc.simReductionVis sim adv p), b.Within (Qh + Qs) := by
   intro p b hb
   simp only [simReductionVis, mem_support_bind_iff, support_pure, Set.mem_singleton_iff] at hb
-  obtain ⟨a, ha, tab, -, ρ, -, s, hs, rfl⟩ := hb
-  exact hc.simTreeVis_within p tab ρ s a Qh Qs (hadv p a ha) (hsim p s hs)
+  obtain ⟨a, ha, tab, -, f_bg, -, ρ, -, s, hs, rfl⟩ := hb
+  exact hc.simTreeVis_within p tab f_bg ρ s a Qh Qs (hadv p a ha) (hsim p s hs)
 
 theorem botReductionVis_within [Fintype M] [Fintype R] [DecidableEq M] [DecidableEq R]
     [SampleableType W] [SampleableType (U → Wh)]
@@ -450,12 +574,12 @@ theorem botReductionVis_within [Fintype M] [Fintype R] [DecidableEq M] [Decidabl
   exact HiddenTree.toFull_hashWithin (hadv p a ha)
 
 theorem wins_simTreeVis [DecidableEq M] [DecidableEq R] (H : X → V) (k : K)
-    (tab : M × R → W × (U → Wh)) (ρ : R)
+    (tab : M × R → W × (U → Wh)) (f_bg : U → Wh) (ρ : R)
     (s : SimTree X V N S t (G × (W × (U → Wh))))
     (a : HiddenTree X V M R W U Wh G) (g : G) (wf : W × (U → Wh))
     (hs : s.run hc.base H k Requests.empty = some ((g, wf), hc.toConstruction.full g))
-    (h : hc.badHVis H tab k a (some (ρ, g, wf))) :
-    Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab ρ s a) := by
+    (h : hc.badHVis H tab f_bg k a (some (ρ, g, wf))) :
+    Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab f_bg ρ s a) := by
   unfold badHVis at h
   unfold Malleable.wins simTreeVis
   rw [Strategy.run_toBase, HiddenTree.toFull_run]
@@ -470,37 +594,210 @@ theorem wins_simTreeVis [DecidableEq M] [DecidableEq R] (H : X → V) (k : K)
     exact ⟨_, _, _, rfl, h.1, h.2⟩
 
 /-- **Simulated hidden-input query probability** (`Pr_sim[Bad_hid]`): the probability in the
-    simulated game that the adversary queries `hchal ((m, ρ), u)` at some hidden input
-    `u ∉ vis (pk k) g`, matching Definition 5 of the paper (`ε_hid`). -/
+    simulated game (with real key `k` and visible-only patched table `patchVis`) that the
+    adversary queries `hchal ((m, ρ), u)` at a hidden input `u ∈ used H k w \ vis (pk k) g w`
+    actually read by `search` and not visible from `(pk k, g, w)` (Definition 5, `ε_hid`). -/
 noncomputable def hidAdvantage [Fintype X] [DecidableEq X] [SampleableType V]
     [Fintype M] [Fintype R] [DecidableEq M] [DecidableEq R]
     [SampleableType W] [SampleableType (U → Wh)] [SampleableType R]
     (sim : Simulator X V P N S t G (W × (U → Wh)))
     (adv : HiddenAdversary X V P M R W U Wh G) : ℝ≥0∞ :=
   Pr{let H ← $ᵗ (X → V); let k ← hc.base.keygen H; let a ← adv (hc.base.pk k);
-     let tab ← $ᵗ (M × R → W × (U → Wh)); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
-    ∃ o ∈ hc.toConstruction.simOut H k s, hc.hidBad H tab k a (some (ρ, o.1, o.2))]
+     let tab ← $ᵗ (M × R → W × (U → Wh)); let f_bg ← $ᵗ (U → Wh);
+     let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
+    ∃ o ∈ hc.toConstruction.simOut H k s, hc.hidBad H tab f_bg k a (some (ρ, o.1, o.2))]
 
-/-- Tightened Step 2 for visible-invariant events with exponential timeout decay `(1 - θ)^n`. -/
-theorem rounds_dominated_decay_vis [SampleableType W] [SampleableType (U → Wh)] [SampleableType R]
+private theorem patchVis_congr [DecidableEq M] [DecidableEq R] (p : P)
+    (tab : M × R → W × (U → Wh)) (f_bg : U → Wh) (m : M) (ρ : R) (g : G) (w : W)
+    (f₁ f₂ : U → Wh) (hf : ∀ u ∈ hc.vis p g w, f₁ u = f₂ u) :
+    hc.patchVis p tab f_bg m (some (ρ, g, (w, f₁))) =
+      hc.patchVis p tab f_bg m (some (ρ, g, (w, f₂))) := by
+  classical
+  unfold patchVis
+  dsimp only
+  have hfun : (fun u : U => if u ∈ hc.vis p g w then f₁ u else f_bg u) =
+      (fun u : U => if u ∈ hc.vis p g w then f₂ u else f_bg u) := by
+    funext u
+    by_cases hu : u ∈ hc.vis p g w
+    · simp [hu, hf u hu]
+    · simp [hu]
+  rw [hfun]
+
+/-- Single-round hiding dominance lemma: swapping `(f, f_bg)` outside `used ∪ vis` via the
+    exact involution `swapOff`, splitting into `badHVis ∨ hidBad`, and applying `SimulatableVis`. -/
+theorem single_round_hiding_le [DecidableEq M] [DecidableEq R]
+    [SampleableType W] [SampleableType (U → Wh)] [SampleableType R]
+    (sim : Simulator X V P N S t G (W × (U → Wh))) (Γ : ℝ≥0∞)
+    (hΓ : hc.SimulatableVis sim Γ) (H : X → V) (k : K)
+    (a : HiddenTree X V M R W U Wh G) (tab : M × R → W × (U → Wh)) :
+    Pr{let x ← $ᵗ (R × (W × (U → Wh)))}[
+        ∃ g, hc.search H k x.2.1 x.2.2 = some g ∧
+          hc.toConstruction.badH H tab k a.toFull (some (x.1, g, x.2))] ≤
+      Γ * Pr{let wf ← $ᵗ (W × (U → Wh))}[(hc.search H k wf.1 wf.2).isSome] *
+        (Pr{let f_bg ← $ᵗ (U → Wh); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
+            Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab f_bg ρ s a)] +
+         Pr{let f_bg ← $ᵗ (U → Wh); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
+            ∃ o ∈ hc.toConstruction.simOut H k s,
+              hc.hidBad H tab f_bg k a (some (ρ, o.1, o.2))]) := by
+  classical
+  -- Step A: introduce independent `f_bg` and apply the involution `swapOff H k w` on `(f, f_bg)`:
+  have hswap :
+      Pr{let x ← $ᵗ (R × (W × (U → Wh)))}[
+        ∃ g, hc.search H k x.2.1 x.2.2 = some g ∧
+          hc.toConstruction.badH H tab k a.toFull (some (x.1, g, x.2))] =
+      Pr{let f_bg ← $ᵗ (U → Wh); let ρ ← $ᵗ R; let wf ← $ᵗ (W × (U → Wh))}[
+        ∃ g, hc.search H k wf.1 wf.2 = some g ∧
+          hc.badHUsed H tab f_bg k a (some (ρ, g, wf))] := by
+    rw [SampleableType.prEvent_uniformSample_prod]
+    have hinner : ∀ ρ : R,
+        Pr{let wf ← $ᵗ (W × (U → Wh))}[
+          ∃ g, hc.search H k wf.1 wf.2 = some g ∧
+            hc.toConstruction.badH H tab k a.toFull (some (ρ, g, wf))] =
+        Pr{let f_bg ← $ᵗ (U → Wh); let wf ← $ᵗ (W × (U → Wh))}[
+          ∃ g, hc.search H k wf.1 wf.2 = some g ∧
+            hc.badHUsed H tab f_bg k a (some (ρ, g, wf))] := by
+      intro ρ
+      rw [SampleableType.prEvent_uniformSample_prod]
+      have h1 : Pr{let w ← $ᵗ W; let f ← $ᵗ (U → Wh)}[
+            ∃ g, hc.search H k w f = some g ∧
+              hc.toConstruction.badH H tab k a.toFull (some (ρ, g, (w, f)))] =
+          Pr{let w ← $ᵗ W; let f ← $ᵗ (U → Wh); let f_bg ← $ᵗ (U → Wh)}[
+            ∃ g, hc.search H k w f = some g ∧
+              hc.badHUsed H tab f_bg k a (some (ρ, g, (w, f)))] := by
+        refine prEvent_bind_congr' _ _ _ fun w => ?_
+        have hdummy : Pr{let f ← $ᵗ (U → Wh)}[
+              ∃ g, hc.search H k w f = some g ∧
+                hc.toConstruction.badH H tab k a.toFull (some (ρ, g, (w, f)))] =
+            Pr{let p ← $ᵗ ((U → Wh) × (U → Wh))}[
+              ∃ g, hc.search H k w p.1 = some g ∧
+                hc.toConstruction.badH H tab k a.toFull (some (ρ, g, (w, p.1)))] :=
+          (SampleableType.prEvent_uniformSample_fst (α := U → Wh) (β := U → Wh) _).symm
+        rw [hdummy]
+        have hbij : Function.Bijective (Function.uncurry fun (f f_bg : U → Wh) =>
+            hc.swapOff H k w (f, f_bg)) := hc.swapOff_bijective H k w
+        rw [← SampleableType.prEvent_uniformSample_pair_of_bijective hbij
+          (fun p => ∃ g, hc.search H k w p.1 = some g ∧
+            hc.toConstruction.badH H tab k a.toFull (some (ρ, g, (w, p.1))))]
+        refine prEvent_bind_congr' _ _ _ fun f => prEvent_congr _ _ _ fun f_bg => ?_
+        refine exists_congr fun g => ?_
+        rw [hc.swapOff_search H k w (f, f_bg)]
+        exact and_congr_right fun hsearch =>
+          hc.badH_swapOff_eq_badHUsed H tab f_bg k a ρ g w f hsearch
+      rw [h1]
+      -- Commute `f_bg` to the front and re-pair `(w, f)`:
+      calc Pr{let w ← $ᵗ W; let f ← $ᵗ (U → Wh); let f_bg ← $ᵗ (U → Wh)}[
+            ∃ g, hc.search H k w f = some g ∧
+              hc.badHUsed H tab f_bg k a (some (ρ, g, (w, f)))]
+        _ = Pr{let w ← $ᵗ W; let f_bg ← $ᵗ (U → Wh); let f ← $ᵗ (U → Wh)}[
+            ∃ g, hc.search H k w f = some g ∧
+              hc.badHUsed H tab f_bg k a (some (ρ, g, (w, f)))] :=
+          prEvent_bind_congr' _ _ _ fun w => by
+            have hsw := prEvent_swap ($ᵗ (U → Wh)) ($ᵗ (U → Wh))
+              (fun f f_bg => pure (∃ g, hc.search H k w f = some g ∧
+                hc.badHUsed H tab f_bg k a (some (ρ, g, (w, f)))))
+            simpa only [prEvent_norm] using hsw
+        _ = Pr{let f_bg ← $ᵗ (U → Wh); let w ← $ᵗ W; let f ← $ᵗ (U → Wh)}[
+            ∃ g, hc.search H k w f = some g ∧
+              hc.badHUsed H tab f_bg k a (some (ρ, g, (w, f)))] := by
+          have hsw := prEvent_swap ($ᵗ W) ($ᵗ (U → Wh))
+            (fun w f_bg => (fun f => ∃ g, hc.search H k w f = some g ∧
+              hc.badHUsed H tab f_bg k a (some (ρ, g, (w, f)))) <$> ($ᵗ (U → Wh)))
+          simpa only [prEvent_norm] using hsw
+        _ = Pr{let f_bg ← $ᵗ (U → Wh); let wf ← $ᵗ (W × (U → Wh))}[
+            ∃ g, hc.search H k wf.1 wf.2 = some g ∧
+              hc.badHUsed H tab f_bg k a (some (ρ, g, wf))] :=
+          prEvent_bind_congr' _ _ _ fun f_bg =>
+            (SampleableType.prEvent_uniformSample_prod
+              (fun wf : W × (U → Wh) => ∃ g, hc.search H k wf.1 wf.2 = some g ∧
+                hc.badHUsed H tab f_bg k a (some (ρ, g, wf)))).symm
+    rw [prEvent_bind_congr' _ _ _ hinner]
+    have hsw := prEvent_swap ($ᵗ R) ($ᵗ (U → Wh))
+      (fun ρ f_bg => (fun wf => ∃ g, hc.search H k wf.1 wf.2 = some g ∧
+        hc.badHUsed H tab f_bg k a (some (ρ, g, wf))) <$> ($ᵗ (W × (U → Wh))))
+    simpa only [prEvent_norm] using hsw
+  -- Step B: apply `badHUsed_imp_badHVis_or_hidBad` and `SimulatableVis` for each `(f_bg, ρ)`:
+  rw [hswap]
+  set θr := Pr{let wf ← $ᵗ (W × (U → Wh))}[(hc.search H k wf.1 wf.2).isSome]
+  have hdom :
+      Pr{let f_bg ← $ᵗ (U → Wh); let ρ ← $ᵗ R; let wf ← $ᵗ (W × (U → Wh))}[
+        ∃ g, hc.search H k wf.1 wf.2 = some g ∧
+          hc.badHUsed H tab f_bg k a (some (ρ, g, wf))] ≤
+      Γ * θr *
+        Pr{let f_bg ← $ᵗ (U → Wh); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
+          Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab f_bg ρ s a) ∨
+          ∃ o ∈ hc.toConstruction.simOut H k s,
+            hc.hidBad H tab f_bg k a (some (ρ, o.1, o.2))] := by
+    refine prEvent_bind_le_const_mul _ _ _ _ fun f_bg _ =>
+      prEvent_bind_le_const_mul _ _ _ _ fun ρ _ => ?_
+    let E (o : G × (W × (U → Wh))) : Prop :=
+      hc.badHVis H tab f_bg k a (some (ρ, o.1, o.2)) ∨
+      hc.hidBad H tab f_bg k a (some (ρ, o.1, o.2))
+    have hvis : hc.VisInvariant (hc.base.pk k) {o | E o} := by
+      intro g w f₁ f₂ hf
+      simp only [Set.mem_ofPred_eq, E, badHVis, hidBad]
+      cases a.run H tab with
+      | output _ _ _ => rfl
+      | request m next =>
+        dsimp only
+        rw [hc.patchVis_congr (hc.base.pk k) tab f_bg m ρ g w f₁ f₂ hf]
+        simp only [pub, Construction.released, Option.map_some]
+    have h1 : Pr{let wf ← $ᵗ (W × (U → Wh))}[
+          ∃ g, hc.search H k wf.1 wf.2 = some g ∧
+            hc.badHUsed H tab f_bg k a (some (ρ, g, wf))] ≤
+        Pr{let wf ← $ᵗ (W × (U → Wh))}[
+          ∃ g, hc.search H k wf.1 wf.2 = some g ∧ (g, wf) ∈ {o | E o}] :=
+      prEvent_mono _ _ _ fun wf ⟨g, hg, hused⟩ =>
+        ⟨g, hg, hc.badHUsed_imp_badHVis_or_hidBad H tab f_bg k a _ hused⟩
+    refine h1.trans ((hΓ.dominates H k {o | E o} hvis).trans ?_)
+    gcongr
+    refine prEvent_mono_of_support _ _ _ fun s hs ⟨o, ho, hE⟩ => ?_
+    obtain ⟨g, wf, hrun⟩ := hΓ.requests H k s hs
+    have ho' : Option.map Prod.fst (s.run hc.base H k Requests.empty) = some o := ho
+    rw [hrun, Option.map_some] at ho'
+    cases Option.some.inj ho'
+    rcases hE with hbv | hhb
+    · exact Or.inl (hc.wins_simTreeVis H k tab f_bg ρ s a g wf hrun hbv)
+    · exact Or.inr ⟨(g, wf), by simp [Construction.simOut, toConstruction, hrun], hhb⟩
+  refine hdom.trans ?_
+  gcongr
+  have hor := prEvent_or_le
+    (do let f_bg ← $ᵗ (U → Wh); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k); pure (f_bg, ρ, s) : ProbComp _)
+    (fun z => Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab z.1 z.2.1 z.2.2 a))
+    (fun z => ∃ o ∈ hc.toConstruction.simOut H k z.2.2,
+      hc.hidBad H tab z.1 k a (some (z.2.1, o.1, o.2)))
+  simpa only [prEvent_norm] using hor
+
+/-- Step 2 with hidden oracle inputs (`used \ vis`) and exponential timeout decay `(1 - θ)^T`. -/
+theorem step2_decay_hiding [DecidableEq M] [DecidableEq R]
+    [SampleableType W] [SampleableType (U → Wh)] [SampleableType R]
     (sim : Simulator X V P N S t G (W × (U → Wh))) (Γ θ : ℝ≥0∞)
     (hΓ : hc.SimulatableVis sim Γ) (H : X → V) (k : K)
     (hθ : θ ≤ Pr{let wf ← $ᵗ (W × (U → Wh))}[(hc.search H k wf.1 wf.2).isSome])
-    (E : Option (R × G × (W × (U → Wh))) → Prop)
-    (hvis : ∀ ρ, hc.VisInvariant (hc.base.pk k) {o | E (some (ρ, o.1, o.2))})
-    (ι : ℝ≥0∞) (hι : E none → 1 ≤ ι) (n : Nat) :
-    Pr{let rs ← $ᵗ (Fin n → R × (W × (U → Wh)))}[
-        E (hc.toConstruction.rounds H k (List.ofFn rs))] ≤
-      Γ * Pr{let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
-        ∃ o ∈ hc.toConstruction.simOut H k s, E (some (ρ, o.1, o.2))] +
-      (1 - θ) ^ n * ι := by
-  set P₁ := Pr{let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
-        ∃ o ∈ hc.toConstruction.simOut H k s, E (some (ρ, o.1, o.2))] with hP₁
-  induction n with
+    (a : HiddenTree X V M R W U Wh G) (tab : M × R → W × (U → Wh)) (T : Nat) :
+    Pr{let rs ← $ᵗ (Fin T → R × (W × (U → Wh)))}[
+        hc.toConstruction.badH H tab k a.toFull (hc.toConstruction.rounds H k (List.ofFn rs))] ≤
+      Γ * (Pr{let f_bg ← $ᵗ (U → Wh); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
+            Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab f_bg ρ s a)] +
+           Pr{let f_bg ← $ᵗ (U → Wh); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
+            ∃ o ∈ hc.toConstruction.simOut H k s,
+              hc.hidBad H tab f_bg k a (some (ρ, o.1, o.2))]) +
+      (1 - θ) ^ T * prEvent (pure (Malleable.wins hc.base H k
+        (hc.toConstruction.botTree tab a.toFull)) : ProbComp Prop) := by
+  set Psim :=
+    Pr{let f_bg ← $ᵗ (U → Wh); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
+      Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab f_bg ρ s a)] +
+    Pr{let f_bg ← $ᵗ (U → Wh); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
+      ∃ o ∈ hc.toConstruction.simOut H k s, hc.hidBad H tab f_bg k a (some (ρ, o.1, o.2))]
+  set ι := prEvent (pure (Malleable.wins hc.base H k
+    (hc.toConstruction.botTree tab a.toFull)) : ProbComp Prop)
+  induction T with
   | zero =>
     rw [pow_zero, one_mul]
-    by_cases hE : E none
-    · exact (prEvent_le_one _).trans ((hι hE).trans le_add_self)
+    by_cases hE : hc.toConstruction.badH H tab k a.toFull none
+    · have hw : Malleable.wins hc.base H k (hc.toConstruction.botTree tab a.toFull) :=
+        hc.toConstruction.wins_botTree H k tab a.toFull hE
+      have hι : 1 ≤ ι := by simp [ι, hw]
+      exact (prEvent_le_one _).trans (hι.trans le_add_self)
     · refine le_of_eq_of_le (prEvent_eq_zero_of_forall_not _ _ fun rs h => hE ?_) zero_le
       simpa [Construction.rounds] using h
   | succ n ih =>
@@ -513,21 +810,21 @@ theorem rounds_dominated_decay_vis [SampleableType W] [SampleableType (U → Wh)
       rw [hθ', prEvent_not_eq_one_sub]
       exact tsub_le_tsub_left hθ 1
     let A (x : R × (W × (U → Wh))) : Prop :=
-      ∃ g, hc.search H k x.2.1 x.2.2 = some g ∧ E (some (x.1, g, x.2))
+      ∃ g, hc.search H k x.2.1 x.2.2 = some g ∧
+        hc.toConstruction.badH H tab k a.toFull (some (x.1, g, x.2))
     let B (x : R × (W × (U → Wh))) : Prop := ¬ (hc.search H k x.2.1 x.2.2).isSome
     let C (rs : Fin n → R × (W × (U → Wh))) : Prop :=
-      E (hc.toConstruction.rounds H k (List.ofFn rs))
-    have hA : Pr{let x ← $ᵗ (R × (W × (U → Wh)))}[A x] ≤ Γ * θr * P₁ := by
-      rw [SampleableType.prEvent_uniformSample_prod, hP₁]
-      refine prEvent_bind_le_const_mul _ _ _ _ fun ρ _ => ?_
-      exact hΓ.dominates H k {o | E (some (ρ, o.1, o.2))} (hvis ρ)
+      hc.toConstruction.badH H tab k a.toFull (hc.toConstruction.rounds H k (List.ofFn rs))
+    have hA : Pr{let x ← $ᵗ (R × (W × (U → Wh)))}[A x] ≤ Γ * θr * Psim :=
+      hc.single_round_hiding_le sim Γ hΓ H k a tab
     have hB : Pr{let x ← $ᵗ (R × (W × (U → Wh)))}[B x] = θ' := by
       rw [SampleableType.prEvent_uniformSample_prod]
       exact OracleComp.prEvent_bind_const ($ᵗ R : ProbComp R)
         ((fun wf => ¬ (hc.search H k wf.1 wf.2).isSome) <$> ($ᵗ (W × (U → Wh))))
     calc
       _ = Pr{let x ← $ᵗ (R × (W × (U → Wh))); let rs ← $ᵗ (Fin n → R × (W × (U → Wh)))}[
-            E (hc.toConstruction.rounds H k (List.ofFn (Fin.cons x rs)))] :=
+            hc.toConstruction.badH H tab k a.toFull
+              (hc.toConstruction.rounds H k (List.ofFn (Fin.cons x rs)))] :=
         prEvent_uniformSample_finCons _
       _ ≤ Pr{let x ← $ᵗ (R × (W × (U → Wh))); let rs ← $ᵗ (Fin n → R × (W × (U → Wh)))}[
             A x ∨ (B x ∧ C rs)] := by
@@ -555,104 +852,13 @@ theorem rounds_dominated_decay_vis [SampleableType W] [SampleableType (U → Wh)
               pure (x, rs) : ProbComp _)
           (fun z => A z.1) (fun z => B z.1 ∧ C z.2)
         simpa only [prEvent_norm] using h
-      _ ≤ Γ * θr * P₁ + θ' * (Γ * P₁ + (1 - θ) ^ n * ι) := by
+      _ ≤ Γ * θr * Psim + θ' * (Γ * Psim + (1 - θ) ^ n * ι) := by
         refine add_le_add ((pr_drop_le _ _ A).trans hA) ?_
         rw [prEvent_bind_bind_and, hB]
         gcongr
-      _ = (θr + θ') * (Γ * P₁) + θ' * ((1 - θ) ^ n * ι) := by ring
-      _ ≤ 1 * (Γ * P₁) + (1 - θ) * ((1 - θ) ^ n * ι) := by gcongr
-      _ = Γ * P₁ + (1 - θ) ^ (n + 1) * ι := by rw [one_mul, ← mul_assoc, pow_succ']
-
-private theorem patchVis_congr [DecidableEq M] [DecidableEq R] (p : P)
-    (tab : M × R → W × (U → Wh)) (m : M) (ρ : R) (g : G) (w : W) (f₁ f₂ : U → Wh)
-    (hf : ∀ u ∈ hc.vis p g, f₁ u = f₂ u) :
-    hc.patchVis p tab m (some (ρ, g, (w, f₁))) =
-      hc.patchVis p tab m (some (ρ, g, (w, f₂))) := by
-  classical
-  unfold patchVis
-  dsimp only
-  have hfun : (fun u : U => if u ∈ hc.vis p g then f₁ u else (tab (m, ρ)).2 u) =
-      (fun u : U => if u ∈ hc.vis p g then f₂ u else (tab (m, ρ)).2 u) := by
-    funext u
-    by_cases hu : u ∈ hc.vis p g
-    · simp [hu, hf u hu]
-    · simp [hu]
-  rw [hfun]
-
-/-- Step 2 with hidden oracle inputs and exponential timeout decay `(1 - θ)^T`. -/
-theorem step2_decay_hiding [DecidableEq M] [DecidableEq R]
-    [SampleableType W] [SampleableType (U → Wh)] [SampleableType R]
-    (sim : Simulator X V P N S t G (W × (U → Wh))) (Γ θ : ℝ≥0∞)
-    (hΓ : hc.SimulatableVis sim Γ) (H : X → V) (k : K)
-    (hθ : θ ≤ Pr{let wf ← $ᵗ (W × (U → Wh))}[(hc.search H k wf.1 wf.2).isSome])
-    (a : HiddenTree X V M R W U Wh G) (tab : M × R → W × (U → Wh)) (T : Nat) :
-    Pr{let rs ← $ᵗ (Fin T → R × (W × (U → Wh)))}[
-        hc.toConstruction.badH H tab k a.toFull (hc.toConstruction.rounds H k (List.ofFn rs))] ≤
-      Γ * (Pr{let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
-            Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab ρ s a)] +
-           Pr{let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
-            ∃ o ∈ hc.toConstruction.simOut H k s, hc.hidBad H tab k a (some (ρ, o.1, o.2))]) +
-      (1 - θ) ^ T * prEvent (pure (Malleable.wins hc.base H k
-        (hc.toConstruction.botTree tab a.toFull)) : ProbComp Prop) := by
-  classical
-  let E (r : Option (R × G × (W × (U → Wh)))) : Prop :=
-    hc.badHVis H tab k a r ∨ hc.hidBad H tab k a r
-  have hvis : ∀ ρ, hc.VisInvariant (hc.base.pk k) {o | E (some (ρ, o.1, o.2))} := by
-    intro ρ g w f₁ f₂ hf
-    simp only [Set.mem_ofPred_eq, E, badHVis, hidBad]
-    cases a.run H tab with
-    | output m ρ' g' => rfl
-    | request m next =>
-      dsimp only
-      rw [hc.patchVis_congr (hc.base.pk k) tab m ρ g w f₁ f₂ hf]
-      simp only [pub, Construction.released, Option.map_some]
-  have h1 : Pr{let rs ← $ᵗ (Fin T → R × (W × (U → Wh)))}[
-        hc.toConstruction.badH H tab k a.toFull (hc.toConstruction.rounds H k (List.ofFn rs))] ≤
-      Pr{let rs ← $ᵗ (Fin T → R × (W × (U → Wh)))}[
-        E (hc.toConstruction.rounds H k (List.ofFn rs))] :=
-    prEvent_mono _ _ _ fun rs h => hc.badH_imp_badHVis_or_hidBad H tab k a _ h
-  refine h1.trans ((hc.rounds_dominated_decay_vis sim Γ θ hΓ H k hθ E hvis
-    (prEvent (pure (Malleable.wins hc.base H k
-      (hc.toConstruction.botTree tab a.toFull)) : ProbComp Prop)) ?_ T).trans ?_)
-  · intro hE
-    rcases hE with hbv | hhb
-    · have hfull : hc.toConstruction.badH H tab k a.toFull none := by
-        unfold Construction.badH
-        rw [HiddenTree.toFull_run]
-        unfold badHVis at hbv
-        cases hp : a.run H tab with
-        | output m ρ g => simpa only [hp, HiddenMove.toFull, toConstruction] using hbv
-        | request m next =>
-          simp only [hp, pub, patchVis, Option.map_none] at hbv
-          simpa only [hp, HiddenMove.toFull, HiddenStrategy.toFull_run, pub, patch,
-            Option.map_none, toConstruction] using hbv
-      have hw : Malleable.wins hc.base H k (hc.toConstruction.botTree tab a.toFull) :=
-        hc.toConstruction.wins_botTree H k tab a.toFull hfull
-      simp [hw]
-    · unfold hidBad at hhb
-      cases ha : a.run H tab <;> simp [ha] at hhb
-  · gcongr
-    have hsplit :
-        Pr{let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
-          ∃ o ∈ hc.toConstruction.simOut H k s, E (some (ρ, o.1, o.2))] ≤
-        Pr{let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
-          Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab ρ s a) ∨
-          ∃ o ∈ hc.toConstruction.simOut H k s, hc.hidBad H tab k a (some (ρ, o.1, o.2))] := by
-      refine prEvent_bind_mono' _ _ _ fun ρ _ => prEvent_mono_of_support _ _ _ fun s hs h => ?_
-      obtain ⟨g, wf, hrun⟩ := hΓ.requests H k s hs
-      obtain ⟨o, ho, hE⟩ := h
-      have ho' : Option.map Prod.fst (s.run hc.base H k Requests.empty) = some o := ho
-      rw [hrun, Option.map_some] at ho'
-      cases Option.some.inj ho'
-      rcases hE with hbv | hhb
-      · exact Or.inl (hc.wins_simTreeVis H k tab ρ s a g wf hrun hbv)
-      · exact Or.inr ⟨(g, wf), by simp [Construction.simOut, toConstruction, hrun], hhb⟩
-    refine hsplit.trans ?_
-    have hor := prEvent_or_le
-      (do let ρ ← $ᵗ R; let s ← sim (hc.base.pk k); pure (ρ, s) : ProbComp _)
-      (fun z => Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab z.1 z.2 a))
-      (fun z => ∃ o ∈ hc.toConstruction.simOut H k z.2, hc.hidBad H tab k a (some (z.1, o.1, o.2)))
-    simpa only [prEvent_norm] using hor
+      _ = (θr + θ') * (Γ * Psim) + θ' * ((1 - θ) ^ n * ι) := by ring
+      _ ≤ 1 * (Γ * Psim) + (1 - θ) * ((1 - θ) ^ n * ι) := by gcongr
+      _ = Γ * Psim + (1 - θ) ^ (n + 1) * ι := by rw [one_mul, ← mul_assoc, pow_succ']
 
 /-! ## 3. Theorem 2 with nonzero `ε_hid` (finite cap `T ≥ 1` and unbounded `T → ∞`) -/
 
@@ -706,9 +912,10 @@ theorem unforgeable_hiding_uniform_exact
       let k ← hc.base.keygen H
       let a ← adv (hc.base.pk k)
       let tab ← $ᵗ (M × R → W × (U → Wh))
+      let f_bg ← $ᵗ (U → Wh)
       let ρ ← $ᵗ R
       let s ← sim (hc.base.pk k)
-      pure (Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab ρ s a))) := by
+      pure (Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab f_bg ρ s a))) := by
     simp only [Malleable.advantage, Malleable.experiment, simReductionVis, prEvent_norm]
   have hbot : Malleable.advantage hc.base (hc.botReductionVis adv) = prEvent (do
       let H ← $ᵗ (X → V)
@@ -723,9 +930,11 @@ theorem unforgeable_hiding_uniform_exact
       let k ← hc.base.keygen H
       let a ← adv (hc.base.pk k)
       let tab ← $ᵗ (M × R → W × (U → Wh))
+      let f_bg ← $ᵗ (U → Wh)
       let ρ ← $ᵗ R
       let s ← sim (hc.base.pk k)
-      pure (∃ o ∈ hc.toConstruction.simOut H k s, hc.hidBad H tab k a (some (ρ, o.1, o.2)))) := by
+      pure (∃ o ∈ hc.toConstruction.simOut H k s,
+        hc.hidBad H tab f_bg k a (some (ρ, o.1, o.2)))) := by
     simp only [hidAdvantage, prEvent_norm]
   have hcombo_all : ∀ {β : Type} (mx : ProbComp β) (f g₁ g₂ g₃ : β → ProbComp Prop) (Γ δ ε : ℝ≥0∞),
       (∀ b, prEvent (f b) ≤ Γ * (prEvent (g₁ b) + prEvent (g₂ b)) + δ * prEvent (g₃ b) + ε) →
@@ -762,7 +971,6 @@ theorem unforgeable_hiding_uniform_exact
   refine hcombo _ _ _ _ _ _ _ _ fun H _ => ?_
   refine hcombo _ _ _ _ _ _ _ _ fun k hk => ?_
   refine hcombo _ _ _ _ _ _ _ _ fun a ha => ?_
-  -- Fixed `(H, k, a)` bound combining Step 1 (stopped + uniform), Step 2 (hiding + decay), Step 3
   let r (ρs : Fin (T + 1) → R) (ws : Fin (T + 1) → W × (U → Wh)) :=
     hc.toConstruction.rounds H k (List.ofFn fun j => (ρs j, ws j))
   have haFull : a.toFull.Within Qc := HiddenTree.toFull_within (hadv _ a ha)
@@ -784,10 +992,13 @@ theorem unforgeable_hiding_uniform_exact
   have h2 : Pr{let tab ← $ᵗ (M × R → W × (U → Wh)); let ρs ← $ᵗ (Fin (T + 1) → R);
                let ws ← $ᵗ (Fin (T + 1) → W × (U → Wh))}[
       hc.toConstruction.badH H tab k a.toFull (r ρs ws)] ≤
-      Γ * (Pr{let tab ← $ᵗ (M × R → W × (U → Wh)); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
-            Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab ρ s a)] +
-           Pr{let tab ← $ᵗ (M × R → W × (U → Wh)); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
-            ∃ o ∈ hc.toConstruction.simOut H k s, hc.hidBad H tab k a (some (ρ, o.1, o.2))]) +
+      Γ * (Pr{let tab ← $ᵗ (M × R → W × (U → Wh)); let f_bg ← $ᵗ (U → Wh);
+              let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
+            Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab f_bg ρ s a)] +
+           Pr{let tab ← $ᵗ (M × R → W × (U → Wh)); let f_bg ← $ᵗ (U → Wh);
+              let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
+            ∃ o ∈ hc.toConstruction.simOut H k s,
+              hc.hidBad H tab f_bg k a (some (ρ, o.1, o.2))]) +
       (1 - θ) ^ (T + 1) * Pr{let tab ← $ᵗ (M × R → W × (U → Wh))}[
         Malleable.wins hc.base H k (hc.toConstruction.botTree tab a.toFull)] := by
     have hb : Function.Bijective (Function.uncurry fun (ρs : Fin (T + 1) → R)
@@ -801,11 +1012,12 @@ theorem unforgeable_hiding_uniform_exact
         let ρs ← $ᵗ (Fin (T + 1) → R); let ws ← $ᵗ (Fin (T + 1) → W × (U → Wh))
         pure (hc.toConstruction.badH H tab k a.toFull (r ρs ws)))
       (fun tab => do
-        let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)
-        pure (Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab ρ s a)))
+        let f_bg ← $ᵗ (U → Wh); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)
+        pure (Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab f_bg ρ s a)))
       (fun tab => do
-        let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)
-        pure (∃ o ∈ hc.toConstruction.simOut H k s, hc.hidBad H tab k a (some (ρ, o.1, o.2))))
+        let f_bg ← $ᵗ (U → Wh); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)
+        pure (∃ o ∈ hc.toConstruction.simOut H k s,
+          hc.hidBad H tab f_bg k a (some (ρ, o.1, o.2))))
       (fun tab => pure (Malleable.wins hc.base H k (hc.toConstruction.botTree tab a.toFull)))
       Γ ((1 - θ) ^ (T + 1)) 0
       (fun tab _ => by
@@ -818,10 +1030,13 @@ theorem unforgeable_hiding_uniform_exact
   have hfixed :
       Pr{let tab ← $ᵗ (M × R → W × (U → Wh)); let ρs ← $ᵗ (Fin (T + 1) → R)}[
         hc.toConstruction.wins H tab k ρs a.toFull] ≤
-      Γ * (Pr{let tab ← $ᵗ (M × R → W × (U → Wh)); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
-            Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab ρ s a)] +
-           Pr{let tab ← $ᵗ (M × R → W × (U → Wh)); let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
-            ∃ o ∈ hc.toConstruction.simOut H k s, hc.hidBad H tab k a (some (ρ, o.1, o.2))]) +
+      Γ * (Pr{let tab ← $ᵗ (M × R → W × (U → Wh)); let f_bg ← $ᵗ (U → Wh);
+              let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
+            Malleable.wins hc.base H k (hc.simTreeVis (hc.base.pk k) tab f_bg ρ s a)] +
+           Pr{let tab ← $ᵗ (M × R → W × (U → Wh)); let f_bg ← $ᵗ (U → Wh);
+              let ρ ← $ᵗ R; let s ← sim (hc.base.pk k)}[
+            ∃ o ∈ hc.toConstruction.simOut H k s,
+              hc.hidBad H tab f_bg k a (some (ρ, o.1, o.2))]) +
       (1 - θ) ^ (T + 1) * Pr{let tab ← $ᵗ (M × R → W × (U → Wh))}[
         Malleable.wins hc.base H k (hc.toConstruction.botTree tab a.toFull)] +
       ((Qc * θ⁻¹ + θ⁻¹ * θ⁻¹ : ℝ≥0∞) / Fintype.card R + (Qc + 1) * α) := by
@@ -968,16 +1183,19 @@ theorem retry_compose_hiding_unbounded_budgeted
 
 end MainTheorems
 
-/-! ## 4. Embedding ordinary `Construction` (`ε_hid = 0`) and nontrivial `ε_hid > 0` witness -/
+/-! ## 4. Embedding ordinary `Construction` (`ε_hid = 0`) and nontrivial `ε_hid ∈ (0, 1)` witness -/
 
 /-- Any ordinary `Script.Construction` (with no hidden oracle inputs) embeds into
-    `HiddenConstruction` with `U = Empty`, `Wh = PUnit`, `vis = ∅`, and `hidAdvantage = 0`. -/
+    `HiddenConstruction` with `U = Empty`, `Wh = PUnit`, `used = ∅`, `vis = ∅`, and
+    `hidAdvantage = 0`. -/
 def ofConstruction (c : Construction X V K P N S t W G) :
     HiddenConstruction X V K P N S t W Empty PUnit G where
   base := c.base
   search H k w _ := c.search H k w
+  used _ _ _ := ∅
+  search_congr _ _ _ _ _ _ := rfl
   baseOf := c.baseOf
-  vis _ _ := ∅
+  vis _ _ _ := ∅
   check p w _ g := c.check p w g
   check_vis _ _ _ _ _ _ := rfl
   search_sign H k w _ g h := c.search_sign H k w g h
@@ -995,6 +1213,7 @@ theorem ofConstruction_hidAdvantage_eq_zero [Fintype X] [DecidableEq X] [Samplea
     prEvent_bind_le' _ _ 0 fun k _ =>
     prEvent_bind_le' _ _ 0 fun a _ =>
     prEvent_bind_le' _ _ 0 fun tab _ =>
+    prEvent_bind_le' _ _ 0 fun f_bg _ =>
     prEvent_bind_le' _ _ 0 fun ρ _ =>
     le_of_eq (prEvent_eq_zero_of_forall_not _ _ fun s ⟨o, _, hhb⟩ => ?_)
   unfold hidBad at hhb
@@ -1002,46 +1221,73 @@ theorem ofConstruction_hidAdvantage_eq_zero [Fintype X] [DecidableEq X] [Samplea
   | output _ _ _ => simp [ha] at hhb
   | request m next =>
     simp only [ha] at hhb
-    obtain ⟨u, _, _⟩ := hhb
+    obtain ⟨u, _, _, _⟩ := hhb
     exact Empty.elim u
 
 end HiddenConstruction
 
-/-! ## 5. Concrete nontrivial `ε_hid > 0` sanity fixture (`HiddenToy`)
+/-! ## 5. Concrete non-vacuous `0 < ε_hid < 1` sanity fixture (`HiddenToy`)
 
-    A minimal hidden-oracle construction (`U = Fin 2`) where the secret key is a hidden bit
-    `k : Fin 2` (`pk k = ()`), the round opens only index `0` (`vis () _ = {0}`), and
-    index `1` is a hidden input. An adversary making `Qc = 1` query to `hchal ((m, ρ), 1)`
-    triggers `Bad_hid` with nonzero probability `1`, illustrating that `unforgeable_hiding_unbounded`
-    meaningfully carries nonzero `ε_hid` inside a concrete `HiddenConstruction`. -/
+    A minimal PQB-style hidden-oracle construction (`U = Fin 2`) where:
+    - the secret key is a uniformly drawn hidden index `k : Fin 2` (`pk k = ()`),
+    - `search` inspects only `w` and the secret-dependent coordinate `f k` (`used _ k _ = {k}`),
+      succeeding with probability `θ = 1/4` when `w && f k = true`,
+    - `vis () _ _ = ∅` (so `k` is a secret hidden input, while `1 - k` is unused),
+    - `base.verify` accepts honest signatures (`honest_verifies`) and `ForgerBound (1/2)` holds
+      non-vacuously (not via `verify = false`),
+    - a `Qc = 1` adversary guessing `u = 0` triggers `Bad_hid` iff `k = 0`, achieving exact
+      `ε_hid = 1/2 ∈ (0, 1)` (demonstrating secret-dependent guessing of hidden inputs rather
+      than trivial `ε_hid = 1` on any public query!). -/
 namespace HiddenToy
 
-/-- Minimal concrete `HiddenConstruction` with `U = Fin 2`, `Wh = Bool`, `vis () _ = {0}`,
-    where index `1` is hidden and `search` succeeds iff `w && f 1` (probability `θ = 1/4`),
-    while `check` only inspects `w` (visible). -/
+/-- Minimal non-vacuous `HiddenConstruction` with secret-dependent `used _ k _ = {k}`,
+    `vis = ∅`, honest completeness (`base.verify = true` on honest outputs), and `θ = 1/4`. -/
 def construction :
-    HiddenConstruction Unit Unit (Fin 2) Unit Unit Unit 1 Bool (Fin 2) Bool Unit where
+    HiddenConstruction Unit Unit (Fin 2) Unit Unit Bool 1 Bool (Fin 2) Bool Unit where
   base := {
     keygen := fun _ => $ᵗ Fin 2
     pk := fun _ => ()
     allowed := fun _ _ _ => true
-    sign := fun _ _ _ _ => ()
-    verify := fun _ _ _ _ => false
-    mall := fun _ _ _ => ∅
+    sign := fun _ _ _ _ => true
+    verify := fun _ _ _ s => s 0
+    mall := fun _ _ τ => if (τ 0).isSome then Set.univ else ∅
     mall_empty := fun _ _ => rfl
-    mall_mono := fun _ _ _ _ _ _ h => h
-    mall_self := fun _ _ _ hv => by simp at hv
+    mall_mono := fun _ _ τ₁ τ₂ hle => by
+      by_cases h1 : (τ₁ 0).isSome
+      · obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h1
+        have h2 : (τ₂ 0).isSome := by rw [hle 0 v hv]; simp
+        simp [h1, h2]
+      · simp [h1]
+    mall_self := fun _ _ _ _ => by simp
   }
-  search _ _ w f := if w && f 1 then some () else none
-  baseOf _ := (fun _ => (), fun _ => ())
-  vis _ _ := {(0 : Fin 2)}
+  search _ k w f := if w && f k then some () else none
+  used _ k _ := {k}
+  search_congr _ k w f₁ f₂ hf := by
+    have hk : f₁ k = f₂ k := hf k (Set.mem_singleton k)
+    simp [hk]
+  baseOf _ := (fun _ => (), fun _ => true)
+  vis _ _ _ := ∅
   check _ w _ _ := w
   check_vis _ _ _ _ _ _ := rfl
   search_sign _ _ _ _ _ _ := rfl
 
-/-- Visible-outcome simulator: outputs `g = ()`, `w = true`, and uniform `f`. -/
+/-- Completeness: every payload produced by `construction.search` passes both `base.verify`
+    and `check` (non-vacuous verification). -/
+theorem honest_verifies (H : Unit → Unit) (k : Fin 2) (w : Bool) (f : Fin 2 → Bool) (g : Unit)
+    (h : construction.search H k w f = some g) :
+    construction.base.verify H (construction.base.pk k)
+      (construction.baseOf g).1 (construction.baseOf g).2 = true ∧
+    construction.check (construction.base.pk k) w f g = true := by
+  unfold construction at h ⊢
+  dsimp only at h ⊢
+  split_ifs at h with hwf
+  simp only [Bool.and_eq_true] at hwf
+  exact ⟨rfl, hwf.1⟩
+
+/-- Visible-outcome simulator: requests the base component and outputs `g = ()`, `w = true`,
+    and uniform `f`. -/
 noncomputable def sim :
-    Simulator Unit Unit Unit Unit Unit 1 Unit (Bool × (Fin 2 → Bool)) :=
+    Simulator Unit Unit Unit Unit Bool 1 Unit (Bool × (Fin 2 → Bool)) :=
   fun _ => do
     let f ← $ᵗ (Fin 2 → Bool)
     return .request 0 () fun _ => .done ((), (true, f))
@@ -1060,9 +1306,23 @@ private theorem prEvent_bool_true : Pr{let b ← $ᵗ Bool}[b = true] = (2 : ℝ
   have h := SampleableType.prEvent_uniformSample_eq_singleton true
   simpa [Fintype.card_bool] using h
 
-private theorem prEvent_bool_ite (c : ℝ≥0∞) :
-    Pr{let w ← $ᵗ Bool}[w = true] * c = (2 : ℝ≥0∞)⁻¹ * c := by
-  rw [prEvent_bool_true]
+private theorem prEvent_fin2_eval (k : Fin 2) :
+    Pr{let f ← $ᵗ (Fin 2 → Bool)}[f k = true] = (2 : ℝ≥0∞)⁻¹ := by
+  rw [← SampleableType.prEvent_uniformSample_pair_of_bijective fin2_bool_bijective
+    (fun f => f k = true)]
+  fin_cases k
+  · have hstep : Pr{let x ← $ᵗ Bool; let y ← $ᵗ Bool}[
+        (fun i : Fin 2 => if i = 0 then x else y) ((fun i => i) ⟨0, by omega⟩) = true] =
+        Pr{let b0 ← $ᵗ Bool; let _ ← $ᵗ Bool}[b0 = true] :=
+      prEvent_bind_congr' _ _ _ fun _ => prEvent_congr _ _ _ fun _ => by simp
+    rw [hstep, ← SampleableType.prEvent_uniformSample_prod (fun z : Bool × Bool => z.1 = true),
+      SampleableType.prEvent_uniformSample_fst (α := Bool) (β := Bool) (fun b0 => b0 = true),
+      prEvent_bool_true]
+  · have hstep : Pr{let x ← $ᵗ Bool; let y ← $ᵗ Bool}[
+        (fun i : Fin 2 => if i = 0 then x else y) ((fun i => i) ⟨1, by omega⟩) = true] =
+        Pr{let _ ← $ᵗ Bool; let b1 ← $ᵗ Bool}[b1 = true] :=
+      prEvent_bind_congr' _ _ _ fun _ => prEvent_congr _ _ _ fun _ => by simp
+    rw [hstep, OracleComp.prEvent_bind_const, prEvent_bool_true]
 
 theorem roundSuccess_eq (H : Unit → Unit) (k : Fin 2) :
     Pr{let wf ← $ᵗ (Bool × (Fin 2 → Bool))}[(construction.search H k wf.1 wf.2).isSome] =
@@ -1070,19 +1330,12 @@ theorem roundSuccess_eq (H : Unit → Unit) (k : Fin 2) :
   rw [SampleableType.prEvent_uniformSample_prod]
   have hrew : Pr{let w ← $ᵗ Bool; let f ← $ᵗ (Fin 2 → Bool)}[
         (construction.search H k w f).isSome] =
-      Pr{let w ← $ᵗ Bool; let f ← $ᵗ (Fin 2 → Bool)}[w = true ∧ f 1 = true] := by
+      Pr{let w ← $ᵗ Bool; let f ← $ᵗ (Fin 2 → Bool)}[w = true ∧ f k = true] := by
     refine prEvent_bind_congr' _ _ _ fun w => prEvent_congr _ _ _ fun f => ?_
-    cases w <;> cases h1 : f 1 <;> simp [construction, h1]
-  rw [hrew, prEvent_bind_bind_and, prEvent_bool_true]
-  have hf1 : Pr{let f ← $ᵗ (Fin 2 → Bool)}[f 1 = true] = (2 : ℝ≥0∞)⁻¹ := by
-    rw [← SampleableType.prEvent_uniformSample_pair_of_bijective fin2_bool_bijective
-      (fun f => f 1 = true)]
-    have : Pr{let b0 ← $ᵗ Bool; let b1 ← $ᵗ Bool}[(if (1 : Fin 2) = 0 then b0 else b1) = true] =
-        Pr{let _ ← $ᵗ Bool; let b1 ← $ᵗ Bool}[b1 = true] :=
-      prEvent_bind_congr' _ _ _ fun _ => prEvent_congr _ _ _ fun _ => by simp
-    rw [this, OracleComp.prEvent_bind_const, prEvent_bool_true]
-  rw [hf1, ENNReal.div_eq_inv_mul, mul_one]
-  rw [← ENNReal.mul_inv (Or.inl (by norm_num)) (Or.inl (by norm_num))]
+    cases w <;> cases hk : f k <;> simp [construction, hk]
+  rw [hrew, prEvent_bind_bind_and, prEvent_bool_true, prEvent_fin2_eval k,
+    ENNReal.div_eq_inv_mul, mul_one,
+    ← ENNReal.mul_inv (Or.inl (by norm_num)) (Or.inl (by norm_num))]
   norm_num
 
 theorem simulatableVis : construction.SimulatableVis sim 1 := by
@@ -1105,66 +1358,67 @@ theorem simulatableVis : construction.SimulatableVis sim 1 := by
       simp [Construction.simOut, SimTree.run, construction, Requests.empty,
         HiddenConstruction.toConstruction]
     rw [hsim]
+    -- Since `vis = ∅`, `((), (true, f)) ∈ E` is independent of `f`:
+    let f0 : Fin 2 → Bool := fun _ => false
+    have hinv : ∀ f : Fin 2 → Bool, ((), (true, f)) ∈ E ↔ ((), (true, f0)) ∈ E := fun f =>
+      hvis () true f f0 fun u hu => by simp [construction] at hu
     have hrew : Pr{let w ← $ᵗ Bool; let f ← $ᵗ (Fin 2 → Bool)}[
           ∃ g, construction.search H k w f = some g ∧ (g, (w, f)) ∈ E] =
         Pr{let w ← $ᵗ Bool; let f ← $ᵗ (Fin 2 → Bool)}[
-          w = true ∧ (f 1 = true ∧ ((), (true, f)) ∈ E)] := by
+          w = true ∧ (f k = true ∧ ((), (true, f0)) ∈ E)] := by
       refine prEvent_bind_congr' _ _ _ fun w => prEvent_congr _ _ _ fun f => ?_
       cases w with
       | false => simp [construction]
       | true =>
-        cases h1 : f 1 with
-        | false => simp [construction, h1]
+        cases hk : f k with
+        | false => simp [construction, hk]
         | true =>
-          simp only [construction, Bool.true_and, h1, ↓reduceIte, true_and]
+          simp only [construction, Bool.true_and, hk, ↓reduceIte, true_and]
+          rw [← hinv f]
           constructor
           · rintro ⟨⟨⟩, hE⟩; exact hE
           · intro hE; exact ⟨(), hE⟩
     rw [hrew, prEvent_bind_bind_and, prEvent_bool_true]
-    have hinv : ∀ b0 b1 : Bool,
-        ((), (true, fun i : Fin 2 => if i = 0 then b0 else b1)) ∈ E ↔
-        ((), (true, fun i : Fin 2 => if i = 0 then b0 else true)) ∈ E := fun b0 b1 =>
-      hvis () true _ _ fun u hu => by
-        simp only [construction, Set.mem_singleton_iff] at hu
-        subst hu; rfl
-    have hf : Pr{let f ← $ᵗ (Fin 2 → Bool)}[f 1 = true ∧ ((), (true, f)) ∈ E] =
-        (2 : ℝ≥0∞)⁻¹ * Pr{let f ← $ᵗ (Fin 2 → Bool)}[((), (true, f)) ∈ E] := by
-      rw [← SampleableType.prEvent_uniformSample_pair_of_bijective fin2_bool_bijective
-          (fun f => f 1 = true ∧ ((), (true, f)) ∈ E),
-        ← SampleableType.prEvent_uniformSample_pair_of_bijective fin2_bool_bijective
-          (fun f => ((), (true, f)) ∈ E)]
-      have h1eq : Pr{let b0 ← $ᵗ Bool; let b1 ← $ᵗ Bool}[
-          (fun i : Fin 2 => if i = 0 then b0 else b1) 1 = true ∧
-            ((), (true, fun i : Fin 2 => if i = 0 then b0 else b1)) ∈ E] =
-          Pr{let b0 ← $ᵗ Bool}[((), (true, fun i : Fin 2 => if i = 0 then b0 else true)) ∈ E] *
-            Pr{let b1 ← $ᵗ Bool}[b1 = true] := by
-        rw [← prEvent_bind_bind_and]
-        refine prEvent_bind_congr' _ _ _ fun b0 => prEvent_congr _ _ _ fun b1 => ?_
-        simp only [show (1 : Fin 2) ≠ 0 by decide, ↓reduceIte]
-        rw [and_comm, hinv b0 b1]
-      have h2eq : Pr{let b0 ← $ᵗ Bool; let b1 ← $ᵗ Bool}[
-          ((), (true, fun i : Fin 2 => if i = 0 then b0 else b1)) ∈ E] =
-          Pr{let b0 ← $ᵗ Bool}[((), (true, fun i : Fin 2 => if i = 0 then b0 else true)) ∈ E] := by
-        trans Pr{let b0 ← $ᵗ Bool; let _ ← $ᵗ Bool}[
-          ((), (true, fun i : Fin 2 => if i = 0 then b0 else true)) ∈ E]
-        · refine prEvent_bind_congr' _ _ _ fun b0 => prEvent_congr _ _ _ fun b1 => hinv b0 b1
-        · rw [← SampleableType.prEvent_uniformSample_prod
-            (fun z : Bool × Bool => ((), (true, fun i : Fin 2 => if i = 0 then z.1 else true)) ∈ E)]
-          exact SampleableType.prEvent_uniformSample_fst (α := Bool) (β := Bool)
-            (fun b0 : Bool => ((), (true, fun i : Fin 2 => if i = 0 then b0 else true)) ∈ E)
-      rw [h1eq, h2eq, prEvent_bool_true, mul_comm]
-    rw [hf, ← mul_assoc, ENNReal.div_eq_inv_mul, mul_one]
-    have h4 : (2 : ℝ≥0∞)⁻¹ * (2 : ℝ≥0∞)⁻¹ = (4 : ℝ≥0∞)⁻¹ := by
-      rw [← ENNReal.mul_inv (Or.inl (by norm_num)) (Or.inl (by norm_num))]
+    have hsimConst : Pr{let f ← $ᵗ (Fin 2 → Bool)}[((), (true, f)) ∈ E] =
+        prEvent (pure (((), (true, f0)) ∈ E) : ProbComp Prop) := by
+      rw [prEvent_congr _ _ _ hinv]
+      by_cases hE : ((), (true, f0)) ∈ E
+      · simp [hE]
+      · simp [hE]
+    rw [hsimConst]
+    by_cases hE : ((), (true, f0)) ∈ E
+    · simp only [hE, and_true, prEvent_pure_prop, ↓reduceIte, mul_one, prEvent_fin2_eval k]
+      rw [ENNReal.div_eq_inv_mul, mul_one,
+        ← ENNReal.mul_inv (Or.inl (by norm_num)) (Or.inl (by norm_num))]
       norm_num
-    rw [h4]
+    · simp [hE]
 
-/-- Concrete adversary that requests a signature on `m = false` and then queries the hidden
-    oracle input `u = 1` at the signing label `(false, ρ)`. -/
+/-- Non-vacuous `ForgerBound (1/2)`: since `check` requires `w = true`, a uniform challenge
+    accepts with probability `1/2`. -/
+theorem forgerBound : construction.toConstruction.ForgerBound ((2 : ℝ≥0∞)⁻¹) := by
+  intro H k g₀ _
+  rw [SampleableType.prEvent_uniformSample_prod]
+  refine le_trans ?_ (le_of_eq prEvent_bool_true)
+  have h1 : Pr{let w ← $ᵗ Bool; let f ← $ᵗ (Fin 2 → Bool)}[
+        ∃ g, construction.toConstruction.check (construction.toConstruction.base.pk k) (w, f) g = true ∧
+          construction.toConstruction.base.verify H (construction.toConstruction.base.pk k)
+            (construction.toConstruction.baseOf g).1 (construction.toConstruction.baseOf g).2 = true ∧
+          construction.toConstruction.baseOf g ∈
+            construction.toConstruction.base.mall H (construction.toConstruction.base.pk k)
+              (construction.toConstruction.full g₀)] ≤
+      Pr{let w ← $ᵗ Bool; let _ ← $ᵗ (Fin 2 → Bool)}[w = true] :=
+    prEvent_bind_mono' _ _ _ fun w _ => prEvent_mono _ _ _ fun f ⟨_, hchk, _, _⟩ => by
+      simpa [HiddenConstruction.toConstruction, construction] using hchk
+  refine h1.trans (le_of_eq ?_)
+  rw [← SampleableType.prEvent_uniformSample_prod (fun z : Bool × (Fin 2 → Bool) => z.1 = true)]
+  exact SampleableType.prEvent_uniformSample_fst (α := Bool) (β := Fin 2 → Bool) (fun w => w = true)
+
+/-- Concrete `Qc = 1` adversary that requests a signature on `m = false` and guesses the
+    hidden index `u = 0` at the signing label `(false, ρ)`. -/
 def probingAdversary : HiddenAdversary Unit Unit Unit Bool Bool Bool (Fin 2) Bool Unit :=
   fun _ => pure (.done (.request false fun
     | none => .done (true, false, ())
-    | some (ρ, _) => .hid (false, ρ) 1 fun _ => .done (true, false, ())))
+    | some (ρ, _) => .hid (false, ρ) 0 fun _ => .done (true, false, ())))
 
 private theorem prEvent_eq_one_of_forall {α : Type} (mx : ProbComp α) (P : α → Prop)
     (h : ∀ x, P x) : Pr{let x ← mx}[P x] = 1 := by
@@ -1179,53 +1433,65 @@ private theorem prEvent_bind_eq_one {α : Type} (mx : ProbComp α) (f : α → P
   rw [h]
   simpa only [← bind_pure_comp] using prEvent_true_eq_one mx
 
-/-- The probing adversary has exact nonzero `hidAdvantage = 1 > 0`, demonstrating that
-    `HiddenConstruction` genuinely models nonzero `ε_hid`. -/
+private theorem prEvent_bind_eq_zero {α : Type} (mx : ProbComp α) (f : α → ProbComp Prop)
+    (hf : ∀ a, prEvent (f a) = 0) : prEvent (mx >>= f) = 0 :=
+  le_antisymm (prEvent_bind_le' mx f 0 fun a _ => le_of_eq (hf a)) zero_le
+
+/-- The `Qc = 1` probing adversary has exact `hidAdvantage = 1/2 ∈ (0, 1)`: it triggers `Bad_hid`
+    iff its guess `u = 0` matches the hidden secret `k : Fin 2`! -/
 theorem probingAdversary_hidAdvantage :
-    construction.hidAdvantage sim probingAdversary = 1 := by
+    construction.hidAdvantage sim probingAdversary = (2 : ℝ≥0∞)⁻¹ := by
   unfold HiddenConstruction.hidAdvantage
-  have hstep : ∀ (H : Unit → Unit) (k : Fin 2) (tab : Bool × Bool → Bool × (Fin 2 → Bool))
-      (ρ : Bool),
-      Pr{let s ← sim (construction.base.pk k)}[
-        ∃ o ∈ construction.toConstruction.simOut H k s,
-          construction.hidBad H tab k
-            (.done (.request false fun
-              | none => .done (true, false, ())
-              | some (ρ', _) => .hid (false, ρ') 1 fun _ => .done (true, false, ())))
-            (some (ρ, o.1, o.2))] = 1 := by
-    intro H k tab ρ
-    simp only [sim, prEvent_norm]
-    refine prEvent_eq_one_of_forall _ _ fun f => ?_
-    refine ⟨((), (true, f)), ?_, ?_⟩
-    · simp [Construction.simOut, SimTree.run, construction, Requests.empty,
-        HiddenConstruction.toConstruction]
-    · unfold HiddenConstruction.hidBad
-      simp [HiddenStrategy.run, HiddenStrategy.hidQueries, construction]
-  refine prEvent_bind_eq_one _ _ fun H =>
-    prEvent_bind_eq_one _ _ fun k => ?_
-  simp only [probingAdversary, pure_bind]
-  refine prEvent_bind_eq_one _ _ fun tab =>
-    prEvent_bind_eq_one _ _ fun ρ => hstep H k tab ρ
+  refine (prEvent_bind_congr' _ _ (fun _ => ($ᵗ Fin 2) >>= fun k => pure (k = 0)) fun H => ?_).trans ?_
+  · change prEvent (($ᵗ Fin 2) >>= fun k => _) = _
+    refine prEvent_bind_congr' _ _ _ fun k => ?_
+    simp only [probingAdversary, pure_bind]
+    by_cases hk : k = 0
+    · subst hk
+      rw [prEvent_pure_prop, if_pos rfl]
+      refine prEvent_bind_eq_one _ _ fun tab =>
+        prEvent_bind_eq_one _ _ fun f_bg =>
+        prEvent_bind_eq_one _ _ fun ρ => ?_
+      simp only [sim, prEvent_norm]
+      refine prEvent_eq_one_of_forall _ _ fun f => ⟨((), (true, f)), ?_, ?_⟩
+      · simp [Construction.simOut, SimTree.run, construction, Requests.empty,
+          HiddenConstruction.toConstruction]
+      · unfold HiddenConstruction.hidBad
+        simp [HiddenStrategy.run, HiddenStrategy.hidQueries, construction]
+    · rw [prEvent_pure_prop, if_neg hk]
+      refine prEvent_bind_eq_zero _ _ fun tab =>
+        prEvent_bind_eq_zero _ _ fun f_bg =>
+        prEvent_bind_eq_zero _ _ fun ρ => ?_
+      simp only [sim, prEvent_norm]
+      refine prEvent_eq_zero_of_forall_not _ _ fun f ⟨o, _, hhb⟩ => ?_
+      unfold HiddenConstruction.hidBad at hhb
+      simp only [HiddenStrategy.run, HiddenStrategy.hidQueries, List.mem_cons,
+        List.not_mem_nil, or_false, Prod.mk.injEq, construction, Set.mem_singleton_iff,
+        Set.notMem_empty, not_false_eq_true, and_true] at hhb
+      obtain ⟨u, ⟨-, rfl⟩, hu⟩ := hhb
+      exact hk hu.symm
+  · rw [OracleComp.prEvent_bind_const]
+    have heq : prEvent (($ᵗ Fin 2) >>= fun k => pure (k = 0)) = Pr{let k ← $ᵗ Fin 2}[k = 0] := rfl
+    rw [heq, SampleableType.prEvent_uniformSample_eq_singleton]
+    simp
 
 theorem unforgeable_hiding_unbounded_fixture :
     construction.unboundedAdvantage probingAdversary ≤
       1 * (Malleable.advantage construction.base
-            (construction.simReductionVis sim probingAdversary) + 1) +
+            (construction.simReductionVis sim probingAdversary) + (2 : ℝ≥0∞)⁻¹) +
       ((1 : Nat) * ((1 : ℝ≥0∞) / 4)⁻¹ + ((1 : ℝ≥0∞) / 4)⁻¹ * ((1 : ℝ≥0∞) / 4)⁻¹) /
-        Fintype.card Bool + ((1 : Nat) + 1) * (0 : ℝ≥0∞) := by
-  refine construction.unforgeable_hiding_unbounded sim 0 1 (1 / 4) 1 ?_ simulatableVis
+        Fintype.card Bool + ((1 : Nat) + 1) * (2 : ℝ≥0∞)⁻¹ := by
+  refine construction.unforgeable_hiding_unbounded sim (2 : ℝ≥0∞)⁻¹ 1 (1 / 4) (2 : ℝ≥0∞)⁻¹
+    forgerBound simulatableVis
     (by norm_num) (fun H k _ => le_of_eq (roundSuccess_eq H k).symm) 1 probingAdversary ?_
     (le_of_eq probingAdversary_hidAdvantage)
-  · intro H k g₀ _
-    exact le_of_eq (prEvent_eq_zero_of_forall_not _ _ fun _ ⟨_, _, hv, _⟩ => by
-      simp [HiddenConstruction.toConstruction, construction] at hv)
-  · intro _ a ha
-    simp only [probingAdversary, support_pure, Set.mem_singleton_iff] at ha
-    subst ha
-    refine .done _ 1 fun r => ?_
-    cases r with
-    | none => exact .done _ 1 trivial
-    | some rg => exact .hid _ _ _ 0 fun _ => .done _ 0 trivial
+  intro _ a ha
+  simp only [probingAdversary, support_pure, Set.mem_singleton_iff] at ha
+  subst ha
+  refine .done _ 1 fun r => ?_
+  cases r with
+  | none => exact .done _ 1 trivial
+  | some rg => exact .hid _ _ _ 0 fun _ => .done _ 0 trivial
 
 end HiddenToy
 end Introspection.Script

@@ -6,29 +6,34 @@ and Appendix E):
 1. **Proposition 3 (last sentence):** slot-factor multiplication for independent slots
    (`prop3_slots_multiply`).
 2. **SHA-256 mod-`q` reduction bias (Section 5.2.1):** exact total-variation distance
-   `(2^256 - q)/2^256 < 2^(-127.65)`, `Δ_D` pair-density factor `≤ 4`, and convolution
-   `p_D` perturbation factor `≤ 1 + 2^(-127.65)`.
+   `(2^256 - q)/2^256 < 2^(-127.65)`, `Δ_D` pair-density factor `≤ 4`, exact mixture decomposition
+   `sha256ModQProb = (1 - ε) U + ε R`, and full finite-sum difference convolution bounds
+   `[(1 - ε²) p, (1 - ε²) p + ε²]` (and `≤ (1 + ε) p` when `ε ≤ p`) over `(ZMod q)²`.
 3. **Bucketed scalar sampling & conditional min-entropy `χ` (Section 5.2.1):** pairwise
    disjointness of all `2N` shifted windows `W_L ± s_j`, and exact conditional min-entropy
    `χ ≈ 244.99` bits for PQSB-segwit (`N = 113, D = 59`) and `≥ 249.356` (`≈ 249.36`) bits
    for PQSB-legacy (`N ≤ 50, D ≤ 56`).
 4. **Reused subset hashes (Appendix E):** window-overlap union bound `δ`, conditional
    acceptance probability interval `[θ_{0,i}, θ_{0,i}^+]`, antitonicity of expected slot
-   trials, upper bound `Ψ_+`, geometric moments `ξ` and `2(ξ² - ξ)`, and exact certificates
-   for all four `(4,4,4)` rows (`δ < 8.924e-6` and `Ψ_+/Ψ_model < 1.000016` at 124-bit;
-   `δ < 3.875e-6` at 132-bit; `< 2.387e-6` and `< 1.044e-6` for the smaller 124-bit rows).
+   trials, exact infinite-series (`tsum`) geometric moments `E[T_ρ] = 1/p` and
+   `E[T_ρ(T_ρ - 1)] = 2((1/p)² - 1/p)`, exact `δ` certificates for all four `(4,4,4)` rows,
+   and closed-form numerical enclosure `Ψ_+/Ψ_model < 1.000016` at 124-bit (the renewal
+   inequality `Ψ ≤ Ψ_+` itself is not formalized).
 5. **Equal-subset-sizes `(4,4,4)` correlated simulation factor `Γ` (Section 5.2.6):**
-   pointwise density-ratio derivation of
-   `Γ ≤ (Γ₁ Γ₂ Γ₃ / (1 - δ)) · (1 - a₁)⁻² (1 - a₂)⁻(m₂ - 1) (1 - a₃)⁻(m₃ - 1)`,
-   and rigorous real-analytic enclosures proving `Γ ≤ 5.43` (124-bit main) and `Γ ≤ 4.67`
-   (132-bit `(4,4,4)`).
-6. **Zero-key redraw corrections (Section 5.2.6):** `(1 - 2h/q)⁻¹ < 1 + 2^(-251.8)` for
-   PQSB-segwit (`h = 8`) and `< 2^(-220)` (`< 2^(-203)`) additive error for PQSB-legacy.
+   algebraic pointwise density-ratio derivation of
+   `Γ ≤ (Γ₁ Γ₂ Γ₃ / (1 - δ)) · (1 - a₁)⁻² (1 - a₂)⁻(m₂ - 1) (1 - a₃)⁻(m₃ - 1)` (taking
+   `θ_real ≥ (1 - δ) θ₁ θ₂ θ₃` as hypothesis; the 3-slot correlated probability space is not
+   constructed), and rigorous real-analytic enclosures proving `Γ ≤ 5.43` (124-bit main) and
+   `Γ ≤ 4.67` (132-bit `(4,4,4)`).
+6. **Zero-key redraw corrections (Section 5.2.6 & Section 7.3):** real bounds
+   `(1 - 16/q)⁻¹ < 1 + 2^(-251.9)` (`h = 8`) and `(1 - 18/q)⁻¹ < 1 + 2^(-251.8)` (`h = 9`)
+   for PQSB-segwit; unconditional `< 2^(-220)` real additive error for 124-bit main and 132-bit
+   `(4,4,4)` PQSB-legacy (discharging `1/4 ≤ θ_real` directly), plus `< 2^(-203)` for 140-bit
+   `(3,4,5)` under `3/100000 ≤ θ_real`.
 -/
 module
 
-public import PQSB.Secp256k1
-public import PQSB.Simulate
+public import PQSB.PinsParams
 public import PQSB.Work
 public import Mathlib.Analysis.Complex.ExponentialBounds
 
@@ -193,15 +198,202 @@ theorem sha256ModQ_tv_secp :
     (2 ^ 256 - secpQ) ^ 100 * 2 ^ 12765 < (2 ^ 256) ^ 100
     ∧ (2 ^ 256) ^ 100 < (2 ^ 256 - secpQ) ^ 100 * 2 ^ 12766 := by decide +kernel
 
+/-- Residual excess distribution `R` supported uniformly on residues `r.val < 2^256 - q`. -/
+def sha256ModQExcess (q : ℕ) (r : ZMod q) : ℚ :=
+  if r.val < 2 ^ 256 - q then (1 : ℚ) / ((2 ^ 256 - q : ℕ) : ℚ) else 0
+
+theorem sha256ModQExcess_nonneg (q : ℕ) (r : ZMod q) : 0 ≤ sha256ModQExcess q r := by
+  unfold sha256ModQExcess; split_ifs <;> positivity
+
+theorem sha256ModQExcess_sum {q : ℕ} [NeZero q] (hq1 : q < 2 ^ 256) (hq2 : 2 ^ 256 < 2 * q) :
+    ∑ r : ZMod q, sha256ModQExcess q r = 1 := by
+  let rem := 2 ^ 256 - q
+  have hrem_pos : 0 < rem := by omega
+  have hrem_le : rem ≤ q := by omega
+  have hcard_lt : (univ.filter fun r : ZMod q => r.val < rem).card = rem := by
+    have hbij : (univ.filter fun r : ZMod q => r.val < rem) =
+        (range rem).image (fun n : ℕ => (n : ZMod q)) := by
+      ext r
+      simp only [mem_filter, mem_univ, true_and, mem_image, mem_range]
+      constructor
+      · intro hr; exact ⟨r.val, hr, ZMod.natCast_zmod_val r⟩
+      · rintro ⟨n, hn, rfl⟩
+        rw [ZMod.val_natCast, Nat.mod_eq_of_lt (lt_of_lt_of_le hn hrem_le)]
+        exact hn
+    rw [hbij, card_image_of_injOn]
+    · exact card_range rem
+    · intro a ha b hb hab
+      simp only [mem_coe, mem_range] at ha hb
+      have := congrArg ZMod.val hab
+      rw [ZMod.val_natCast, ZMod.val_natCast, Nat.mod_eq_of_lt (lt_of_lt_of_le ha hrem_le),
+        Nat.mod_eq_of_lt (lt_of_lt_of_le hb hrem_le)] at this
+      exact this
+  rw [← sum_filter_add_sum_filter_not (s := univ) (p := fun r : ZMod q => r.val < rem)]
+  have h1 : ∑ r ∈ univ.filter (fun r : ZMod q => r.val < rem), sha256ModQExcess q r = 1 := by
+    calc ∑ r ∈ univ.filter (fun r : ZMod q => r.val < rem), sha256ModQExcess q r
+        = ∑ _r ∈ univ.filter (fun r : ZMod q => r.val < rem), ((1 : ℚ) / ((rem : ℕ) : ℚ)) :=
+          sum_congr rfl fun r hr => by
+            have hlt : r.val < rem := (mem_filter.mp hr).2
+            simp only [sha256ModQExcess, rem, hlt, ↓reduceIte]
+      _ = (rem : ℚ) * ((1 : ℚ) / ((rem : ℕ) : ℚ)) := by
+          rw [sum_const, hcard_lt, nsmul_eq_mul]
+      _ = 1 := mul_one_div_cancel (Nat.cast_ne_zero.mpr hrem_pos.ne')
+  have h2 : ∑ r ∈ univ.filter (fun r : ZMod q => ¬ r.val < rem), sha256ModQExcess q r = 0 := by
+    refine sum_eq_zero fun r hr => ?_
+    have hge : ¬ r.val < rem := (mem_filter.mp hr).2
+    simp only [sha256ModQExcess, rem, hge, ↓reduceIte]
+  rw [h1, h2, add_zero]
+
+/-- Exact mixture decomposition: `sha256ModQProb q r = (1 - ε) * (1 / q) + ε * sha256ModQExcess q r`
+    where `ε = (2^256 - q) / 2^256`. -/
+theorem sha256ModQProb_decomp {q : ℕ} (hqpos : 0 < q) (hq1 : q < 2 ^ 256) (r : ZMod q) :
+    let ε : ℚ := ((2 ^ 256 - q : ℕ) : ℚ) / (2 ^ 256 : ℚ)
+    sha256ModQProb q r = (1 - ε) * (1 / (q : ℚ)) + ε * sha256ModQExcess q r := by
+  intro ε
+  have hqne : (q : ℚ) ≠ 0 := Nat.cast_ne_zero.mpr hqpos.ne'
+  have hrem_pos : 0 < 2 ^ 256 - q := by omega
+  have hrem_ne : ((2 ^ 256 - q : ℕ) : ℚ) ≠ 0 := Nat.cast_ne_zero.mpr hrem_pos.ne'
+  have h1m : (1 - ε) * (1 / (q : ℚ)) = (1 : ℚ) / (2 ^ 256 : ℚ) := by
+    have hsub : ((2 ^ 256 - q : ℕ) : ℚ) = (2 ^ 256 : ℚ) - (q : ℚ) := by
+      rw [Nat.cast_sub hq1.le]; push_cast; rfl
+    simp only [ε, hsub]
+    field_simp [hqne]
+    ring
+  unfold sha256ModQProb sha256ModQExcess
+  split_ifs with h
+  · rw [h1m]
+    simp only [ε]
+    field_simp [hrem_ne]
+    ring
+  · rw [h1m, mul_zero, add_zero]
+
 /-- **Section 5.2.1 (`p_D` perturbation factor ≤ `1 + 2^(-127.65)`):**
-    for two independent mod-`q` digests `(z₀, z₁)`, `P_mod` splits as `(1 - ε) U + ε R` where
-    `ε = (2^256 - q) / 2^256`, so the difference `z₀ - z₁` has distribution `(1 - ε²) U + ε² (R - R)`.
-    Consequently, for any acceptance set `S ⊆ ZMod q` of size `4 L`, its probability is at most
-    `(1 - ε²) * (4L / q) + ε² ≤ (1 + ε) * (4L / q)` whenever `ε ≤ 4L / q` (which holds for all
-    `D ≥ 54` since `4L / q ≥ 2^-47 >> 2^-127.65`). -/
+    algebraic helper showing `(1 - ε²) * p + ε² ≤ (1 + ε) * p` whenever `0 ≤ ε ≤ p`. -/
 theorem sha256ModQ_diff_perturbation {ε p : ℚ} (hε0 : 0 ≤ ε) (hεp : ε ≤ p) :
     (1 - ε ^ 2) * p + ε ^ 2 ≤ (1 + ε) * p := by
   nlinarith [sq_nonneg ε]
+
+/-- **Section 5.2.1, exact finite-sum difference convolution bounds over `(ZMod q)²`:**
+    for any odd prime `q` with `q < 2^256 < 2 q`, any acceptance set `S : Finset (ZMod q)`,
+    and `ε = (2^256 - q) / 2^256`, the probability that two independent SHA-256 mod-`q`
+    digests `(z₀, z₁)` satisfy `2 * (z₀ - z₁) ∈ S` lies in `[(1 - ε²) p, (1 - ε²) p + ε²]`
+    where `p = S.card / q`. In particular, whenever `ε ≤ p`, it is at most `(1 + ε) p`. -/
+theorem sha256ModQ_diff_conv_bounds {q : ℕ} [Fact q.Prime] (hq2' : q ≠ 2)
+    (hq1 : q < 2 ^ 256) (hq2 : 2 ^ 256 < 2 * q) (S : Finset (ZMod q)) :
+    let ε : ℚ := ((2 ^ 256 - q : ℕ) : ℚ) / (2 ^ 256 : ℚ)
+    let p : ℚ := (S.card : ℚ) / (q : ℚ)
+    let E : Finset (ZMod q × ZMod q) := univ.filter fun z => (2 : ZMod q) * (z.1 - z.2) ∈ S
+    (1 - ε ^ 2) * p ≤ ∑ z ∈ E, sha256ModQProb q z.1 * sha256ModQProb q z.2 ∧
+      ∑ z ∈ E, sha256ModQProb q z.1 * sha256ModQProb q z.2 ≤ (1 - ε ^ 2) * p + ε ^ 2 := by
+  intro ε p E
+  have hqpos : 0 < q := (Fact.out : q.Prime).pos
+  have : NeZero q := ⟨hqpos.ne'⟩
+  have h2ne : (2 : ZMod q) ≠ 0 := by
+    intro h
+    have hdvd : q ∣ 2 := (ZMod.natCast_eq_zero_iff 2 q).mp (by simpa using h)
+    have hle : q ≤ 2 := Nat.le_of_dvd (by decide) hdvd
+    exact hq2' (le_antisymm hle (Fact.out : q.Prime).two_le)
+  -- For fixed `z₂`, `z₁ ↦ 2 * (z₁ - z₂)` is a bijection on `ZMod q`:
+  have hslice_left : ∀ z₂ : ZMod q, (univ.filter fun z₁ : ZMod q => (2 : ZMod q) * (z₁ - z₂) ∈ S).card = S.card := by
+    intro z₂
+    have hbij : (univ.filter fun z₁ : ZMod q => (2 : ZMod q) * (z₁ - z₂) ∈ S) =
+        S.image (fun y => (2 : ZMod q)⁻¹ * y + z₂) := by
+      ext z₁
+      simp only [mem_filter, mem_univ, true_and, mem_image]
+      constructor
+      · intro h
+        refine ⟨(2 : ZMod q) * (z₁ - z₂), h, ?_⟩
+        rw [← mul_assoc, inv_mul_cancel₀ h2ne, one_mul, sub_add_cancel]
+      · rintro ⟨y, hy, rfl⟩
+        have : (2 : ZMod q) * ((2 : ZMod q)⁻¹ * y + z₂ - z₂) = y := by
+          rw [add_sub_cancel_right, ← mul_assoc, mul_inv_cancel₀ h2ne, one_mul]
+        rwa [this]
+    rw [hbij, card_image_of_injective]
+    intro a b hab
+    have h1 : (2 : ZMod q)⁻¹ * a = (2 : ZMod q)⁻¹ * b := add_right_cancel hab
+    have h2 := congrArg ((2 : ZMod q) * ·) h1
+    simpa [← mul_assoc, mul_inv_cancel₀ h2ne] using h2
+  have hslice_right : ∀ z₁ : ZMod q, (univ.filter fun z₂ : ZMod q => (2 : ZMod q) * (z₁ - z₂) ∈ S).card = S.card := by
+    intro z₁
+    have hbij : (univ.filter fun z₂ : ZMod q => (2 : ZMod q) * (z₁ - z₂) ∈ S) =
+        S.image (fun y => z₁ - (2 : ZMod q)⁻¹ * y) := by
+      ext z₂
+      simp only [mem_filter, mem_univ, true_and, mem_image]
+      constructor
+      · intro h
+        refine ⟨(2 : ZMod q) * (z₁ - z₂), h, ?_⟩
+        rw [← mul_assoc, inv_mul_cancel₀ h2ne, one_mul, sub_sub_cancel]
+      · rintro ⟨y, hy, rfl⟩
+        have : (2 : ZMod q) * (z₁ - (z₁ - (2 : ZMod q)⁻¹ * y)) = y := by
+          rw [sub_sub_cancel, ← mul_assoc, mul_inv_cancel₀ h2ne, one_mul]
+        rwa [this]
+    rw [hbij, card_image_of_injective]
+    intro a b hab
+    have h1 : (2 : ZMod q)⁻¹ * a = (2 : ZMod q)⁻¹ * b := by linear_combination -hab
+    have h2 := congrArg ((2 : ZMod q) * ·) h1
+    simpa [← mul_assoc, mul_inv_cancel₀ h2ne] using h2
+  have hRsum : ∑ r : ZMod q, sha256ModQExcess q r = 1 := sha256ModQExcess_sum hq1 hq2
+  have hUsum : ∑ _ : ZMod q, ((1 : ℚ) / (q : ℚ)) = 1 := by
+    rw [sum_const, card_univ, ZMod.card, nsmul_eq_mul]
+    exact mul_one_div_cancel (Nat.cast_ne_zero.mpr hqpos.ne')
+  -- Helper: sum of `f z.1 * g z.2` over `E` when one factor is uniform `1 / q`
+  have hsum_UR : ∀ g : ZMod q → ℚ,
+      ∑ z ∈ E, ((1 : ℚ) / (q : ℚ)) * g z.2 = p * ∑ z₂ : ZMod q, g z₂ := by
+    intro g
+    rw [sum_filter, Fintype.sum_prod_type_right]
+    have hinner : ∀ z₂ : ZMod q,
+        ∑ z₁ : ZMod q, (if (2 : ZMod q) * (z₁ - z₂) ∈ S then (1 / (q : ℚ)) * g z₂ else 0) =
+          p * g z₂ := by
+      intro z₂
+      rw [← sum_filter, sum_const, hslice_left z₂, nsmul_eq_mul]
+      simp only [p]; ring
+    simp_rw [hinner, ← mul_sum]
+  have hsum_RU : ∀ f : ZMod q → ℚ,
+      ∑ z ∈ E, f z.1 * ((1 : ℚ) / (q : ℚ)) = p * ∑ z₁ : ZMod q, f z₁ := by
+    intro f
+    rw [sum_filter, Fintype.sum_prod_type]
+    have hinner : ∀ z₁ : ZMod q,
+        ∑ z₂ : ZMod q, (if (2 : ZMod q) * (z₁ - z₂) ∈ S then f z₁ * (1 / (q : ℚ)) else 0) =
+          p * f z₁ := by
+      intro z₁
+      rw [← sum_filter, sum_const, hslice_right z₁, nsmul_eq_mul]
+      simp only [p]; ring
+    simp_rw [hinner, ← mul_sum]
+  -- Expand product using `sha256ModQProb_decomp`:
+  have hexpand : ∑ z ∈ E, sha256ModQProb q z.1 * sha256ModQProb q z.2 =
+      (1 - ε) ^ 2 * (∑ z ∈ E, (1 / (q : ℚ)) * (1 / (q : ℚ))) +
+      (1 - ε) * ε * (∑ z ∈ E, (1 / (q : ℚ)) * sha256ModQExcess q z.2) +
+      ε * (1 - ε) * (∑ z ∈ E, sha256ModQExcess q z.1 * (1 / (q : ℚ))) +
+      ε ^ 2 * (∑ z ∈ E, sha256ModQExcess q z.1 * sha256ModQExcess q z.2) := by
+    have hterm : ∀ z : ZMod q × ZMod q, sha256ModQProb q z.1 * sha256ModQProb q z.2 =
+        (1 - ε) ^ 2 * ((1 / (q : ℚ)) * (1 / (q : ℚ))) +
+        (1 - ε) * ε * ((1 / (q : ℚ)) * sha256ModQExcess q z.2) +
+        ε * (1 - ε) * (sha256ModQExcess q z.1 * (1 / (q : ℚ))) +
+        ε ^ 2 * (sha256ModQExcess q z.1 * sha256ModQExcess q z.2) := by
+      intro z
+      rw [sha256ModQProb_decomp hqpos hq1 z.1, sha256ModQProb_decomp hqpos hq1 z.2]
+      ring
+    simp_rw [hterm, sum_add_distrib, ← mul_sum]
+  rw [hexpand, hsum_UR (fun _ => 1 / (q : ℚ)), hUsum, mul_one,
+    hsum_UR (sha256ModQExcess q), hRsum, mul_one,
+    hsum_RU (sha256ModQExcess q), hRsum, mul_one]
+  have hRR_nn : 0 ≤ ∑ z ∈ E, sha256ModQExcess q z.1 * sha256ModQExcess q z.2 :=
+    sum_nonneg fun z _ => mul_nonneg (sha256ModQExcess_nonneg q z.1) (sha256ModQExcess_nonneg q z.2)
+  have hRR_le : ∑ z ∈ E, sha256ModQExcess q z.1 * sha256ModQExcess q z.2 ≤ 1 := by
+    calc ∑ z ∈ E, sha256ModQExcess q z.1 * sha256ModQExcess q z.2
+        ≤ ∑ z : ZMod q × ZMod q, sha256ModQExcess q z.1 * sha256ModQExcess q z.2 :=
+          sum_le_univ_sum_of_nonneg fun z =>
+            mul_nonneg (sha256ModQExcess_nonneg q z.1) (sha256ModQExcess_nonneg q z.2)
+      _ = (∑ z₁ : ZMod q, sha256ModQExcess q z₁) * (∑ z₂ : ZMod q, sha256ModQExcess q z₂) := by
+          rw [Fintype.sum_prod_type, sum_mul]
+          refine sum_congr rfl fun z₁ _ => by rw [mul_sum]
+      _ = 1 := by rw [hRsum, mul_one]
+  have hε2_nn : 0 ≤ ε ^ 2 := sq_nonneg ε
+  have hcomb : (1 - ε) ^ 2 * p + (1 - ε) * ε * p + ε * (1 - ε) * p = (1 - ε ^ 2) * p := by ring
+  rw [hcomb]
+  constructor
+  · nlinarith
+  · nlinarith
 
 theorem sha256ModQ_eps_le_p54 :
     ((2 ^ 256 - secpQ : ℕ) : ℚ) / (2 ^ 256 : ℚ) ≤ (4 * Lmax (54 - 28) : ℚ) / (secpQ : ℚ) := by
@@ -431,14 +623,196 @@ theorem cond_prob_interval {p u s : ℝ} (hp : 0 ≤ p) (hu0 : 0 ≤ u) (hus : u
     nlinarith
   · exact div_le_div_of_nonneg_left hp (by linarith) (by linarith)
 
-/-- Appendix E geometric renewal moments (`E[T_ρ] = ξ`, `E[T_ρ(T_ρ - 1)] = 2(ξ² - ξ)`):
-    for a geometric random variable with success probability `p = ξ⁻¹ ∈ (0, 1]`,
-    `∑' k, (k + 1) * p * (1 - p)^k = 1 / p` and
-    `∑' k, (k + 1) * k * p * (1 - p)^k = 2 * ((1 / p)^2 - 1 / p)` (verified via finite partial-sum
-    identities and algebraic identity `2(1 - p) / p² = 2((1/p)² - 1/p)`). -/
+/-- Elementary decay: `(n : ℝ)^d * r^n → 0` for `0 ≤ r < 1` and `d ∈ {0, 1, 2}`. -/
+private theorem tendsto_nat_pow_mul_geom_zero (d : ℕ) {r : ℝ} (hr0 : 0 ≤ r) (hr1 : r < 1) :
+    Filter.Tendsto (fun n : ℕ => (n : ℝ) ^ d * r ^ n) Filter.atTop (nhds 0) := by
+  by_cases hr : r = 0
+  · subst hr
+    refine tendsto_atTop_of_eventually_const (i₀ := 1) fun n hn => ?_
+    rw [zero_pow (by omega : n ≠ 0), mul_zero]
+  · have hrpos : 0 < r := lt_of_le_of_ne hr0 (Ne.symm hr)
+    let a : ℝ := r⁻¹ - 1
+    have ha : 0 < a := by
+      have : 1 < r⁻¹ := (one_lt_inv₀ hrpos).mpr hr1
+      linarith
+    have hinv : r⁻¹ = 1 + a := by ring
+    -- By induction / binomial lower bound, for `n ≥ d + 1`, `r^n ≤ (d + 1)! / (a^(d+1) * n^(d+1))`
+    -- Simpler: `(1 + a)^n ≥ C(n, d + 1) * a^(d + 1)`, so we prove `r^n * n^d ≤ C / (n - d)` for `n ≥ d + 1`.
+    have hbin : ∀ n : ℕ, ((Nat.choose n (d + 1) : ℝ) * a ^ (d + 1)) ≤ (1 + a) ^ n := by
+      intro n
+      by_cases hle : d + 1 ≤ n
+      · have hsum := add_pow a 1 n
+        rw [add_comm] at hsum
+        rw [hsum]
+        have hmem : d + 1 ∈ range (n + 1) := mem_range.mpr (by omega)
+        have hterm := single_le_sum (f := fun m => a ^ m * 1 ^ (n - m) * (Nat.choose n m : ℝ))
+          (fun m _ => by positivity) hmem
+        simpa [one_pow, mul_one, mul_comm] using hterm
+      · have : Nat.choose n (d + 1) = 0 := Nat.choose_eq_zero_of_lt (by omega)
+        rw [this, Nat.cast_zero, zero_mul]
+        positivity
+    -- For `n ≥ 2 * (d + 1)`, `Nat.descFactorial n (d + 1) ≥ (n / 2)^(d + 1)` — even simpler,
+    -- each of the `d + 1` factors `n - j` is `≥ n / 2` when `n ≥ 2 * d + 2`, so
+    -- `(n : ℝ) ^ d * r ^ n ≤ (d + 1)! * 2^(d + 1) / (a^(d + 1) * n)`!
+    let C : ℝ := ((Nat.factorial (d + 1) : ℝ) * (2 : ℝ) ^ (d + 1)) / a ^ (d + 1)
+    have htend : Filter.Tendsto (fun n : ℕ => C / (n : ℝ)) Filter.atTop (nhds 0) :=
+      tendsto_const_div_atTop_nhds_zero_nat C
+    refine squeeze_zero' (Filter.Eventually.of_forall fun n => by positivity) ?_ htend
+    filter_upwards [Filter.eventually_ge_atTop (2 * d + 2)] with n hn
+    have hn_pos : (0 : ℝ) < n := Nat.cast_pos.mpr (by omega)
+    have hchoose_lb : ((n : ℝ) / 2) ^ (d + 1) ≤ (Nat.choose n (d + 1) : ℝ) * (Nat.factorial (d + 1) : ℝ) := by
+      have hfac : Nat.choose n (d + 1) * Nat.factorial (d + 1) = Nat.descFactorial n (d + 1) := by
+        rw [mul_comm, ← Nat.descFactorial_eq_factorial_mul_choose]
+      have hcast : ((Nat.choose n (d + 1) : ℝ) * (Nat.factorial (d + 1) : ℝ)) =
+          (Nat.descFactorial n (d + 1) : ℝ) := by exact_mod_cast hfac
+      rw [hcast]
+      -- Prove `((n : ℝ) / 2)^k ≤ (n.descFactorial k : ℝ)` for `k ≤ d + 1` by induction on `k`
+      have hdesc : ∀ k ≤ d + 1, ((n : ℝ) / 2) ^ k ≤ (Nat.descFactorial n k : ℝ) := by
+        intro k hk
+        induction k with
+        | zero => simp
+        | succ k ih =>
+          rw [pow_succ, Nat.descFactorial_succ, Nat.cast_mul]
+          have hsub : (n : ℝ) / 2 ≤ ((n - k : ℕ) : ℝ) := by
+            rw [Nat.cast_sub (by omega : k ≤ n)]
+            have hk_le : (k : ℝ) ≤ (n : ℝ) / 2 := by
+              have : 2 * k ≤ n := by omega
+              have hcast2 : (2 : ℝ) * (k : ℝ) ≤ (n : ℝ) := by exact_mod_cast this
+              linarith
+            linarith
+          have ih' := ih (by omega)
+          have hnn : 0 ≤ ((n : ℝ) / 2) ^ k := by positivity
+          calc ((n : ℝ) / 2) ^ k * ((n : ℝ) / 2)
+              ≤ (Nat.descFactorial n k : ℝ) * ((n - k : ℕ) : ℝ) :=
+                mul_le_mul ih' hsub (by positivity) (Nat.cast_nonneg _)
+            _ = ((n - k : ℕ) : ℝ) * (Nat.descFactorial n k : ℝ) := mul_comm _ _
+      exact hdesc (d + 1) le_rfl
+    have hpow_lb : ((n : ℝ) / 2) ^ (d + 1) * a ^ (d + 1) ≤
+        (1 + a) ^ n * (Nat.factorial (d + 1) : ℝ) := by
+      calc ((n : ℝ) / 2) ^ (d + 1) * a ^ (d + 1)
+          ≤ ((Nat.choose n (d + 1) : ℝ) * (Nat.factorial (d + 1) : ℝ)) * a ^ (d + 1) :=
+            mul_le_mul_of_nonneg_right hchoose_lb (by positivity)
+        _ = ((Nat.choose n (d + 1) : ℝ) * a ^ (d + 1)) * (Nat.factorial (d + 1) : ℝ) := by ring
+        _ ≤ (1 + a) ^ n * (Nat.factorial (d + 1) : ℝ) :=
+            mul_le_mul_of_nonneg_right (hbin n) (Nat.cast_nonneg _)
+    have hrn_eq : (1 + a) ^ n = (r ^ n)⁻¹ := by rw [← hinv, inv_pow]
+    rw [hrn_eq] at hpow_lb
+    have hrn_pos : 0 < r ^ n := pow_pos hrpos n
+    have hmul : (n : ℝ) ^ (d + 1) * r ^ n * a ^ (d + 1) ≤
+        (Nat.factorial (d + 1) : ℝ) * (2 : ℝ) ^ (d + 1) := by
+      have h1 : ((n : ℝ) / 2) ^ (d + 1) * a ^ (d + 1) * r ^ n ≤ (Nat.factorial (d + 1) : ℝ) := by
+        calc ((n : ℝ) / 2) ^ (d + 1) * a ^ (d + 1) * r ^ n
+            ≤ (r ^ n)⁻¹ * (Nat.factorial (d + 1) : ℝ) * r ^ n :=
+              mul_le_mul_of_nonneg_right hpow_lb hrn_pos.le
+          _ = (Nat.factorial (d + 1) : ℝ) * ((r ^ n)⁻¹ * r ^ n) := by ring
+          _ = (Nat.factorial (d + 1) : ℝ) := by rw [inv_mul_cancel₀ hrn_pos.ne', mul_one]
+      have h2 : ((n : ℝ) / 2) ^ (d + 1) = (n : ℝ) ^ (d + 1) / (2 : ℝ) ^ (d + 1) := div_pow _ _ _
+      rw [h2] at h1
+      have h2pos : (0 : ℝ) < (2 : ℝ) ^ (d + 1) := by positivity
+      have := mul_le_mul_of_nonneg_right h1 h2pos.le
+      calc (n : ℝ) ^ (d + 1) * r ^ n * a ^ (d + 1)
+          = (n : ℝ) ^ (d + 1) / (2 : ℝ) ^ (d + 1) * a ^ (d + 1) * r ^ n * (2 : ℝ) ^ (d + 1) := by
+            field_simp [h2pos.ne']
+        _ ≤ (Nat.factorial (d + 1) : ℝ) * (2 : ℝ) ^ (d + 1) := this
+    rw [le_div_iff₀ hn_pos]
+    simp only [C]
+    rw [le_div_iff₀ (by positivity : (0 : ℝ) < a ^ (d + 1))]
+    have : (n : ℝ) ^ d * r ^ n * (n : ℝ) * a ^ (d + 1) = (n : ℝ) ^ (d + 1) * r ^ n * a ^ (d + 1) := by
+      rw [pow_succ]; ring
+    rw [this]
+    exact hmul
+
+/-- Finite partial sum for geometric first moment `∑_{k < n} (k + 1) p (1 - p)^k`. -/
+theorem geometric_first_moment_partial {p : ℝ} (hp : p ≠ 0) (n : ℕ) :
+    ∑ k ∈ range n, ((k : ℝ) + 1) * p * (1 - p) ^ k =
+      (1 - (1 - p) ^ n) / p - (n : ℝ) * (1 - p) ^ n := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [sum_range_succ, ih]
+    push_cast
+    field_simp [hp]
+    ring
+
+/-- **Appendix E exact infinite-series (`tsum`) geometric first moment (`E[T_ρ] = 1/p = ξ`):**
+    for `0 < p ≤ 1`, `∑' k : ℕ, (k + 1) * p * (1 - p)^k = 1 / p`. -/
+theorem geometric_first_moment_tsum {p : ℝ} (hp0 : 0 < p) (hp1 : p ≤ 1) :
+    HasSum (fun k : ℕ => ((k : ℝ) + 1) * p * (1 - p) ^ k) (1 / p) ∧
+      (∑' k : ℕ, ((k : ℝ) + 1) * p * (1 - p) ^ k) = 1 / p := by
+  have hhas : HasSum (fun k : ℕ => ((k : ℝ) + 1) * p * (1 - p) ^ k) (1 / p) := by
+    rw [hasSum_iff_tendsto_nat_of_nonneg (fun k => by
+      have : 0 ≤ 1 - p := by linarith
+      positivity)]
+    simp_rw [geometric_first_moment_partial hp0.ne']
+    have h0 := tendsto_nat_pow_mul_geom_zero 0 (r := 1 - p) (by linarith) (by linarith)
+    have h1 := tendsto_nat_pow_mul_geom_zero 1 (r := 1 - p) (by linarith) (by linarith)
+    simp only [pow_zero, one_mul] at h0
+    simp only [pow_one] at h1
+    have hlim : Filter.Tendsto (fun n : ℕ => (1 - (1 - p) ^ n) / p - (n : ℝ) * (1 - p) ^ n)
+        Filter.atTop (nhds ((1 - 0) / p - 0)) :=
+      ((tendsto_const_nhds.sub h0).div_const p).sub h1
+    simpa using hlim
+  exact ⟨hhas, hhas.tsum_eq⟩
+
+/-- Finite partial sum for geometric second factorial moment `∑_{k < n} (k + 1) k p (1 - p)^k`. -/
+theorem geometric_second_factorial_moment_partial {p : ℝ} (hp : p ≠ 0) (n : ℕ) :
+    ∑ k ∈ range n, ((k : ℝ) + 1) * (k : ℝ) * p * (1 - p) ^ k =
+      2 * (1 - p) * (1 - (1 - p) ^ n) / p ^ 2 -
+        2 * (n : ℝ) * (1 - p) ^ n / p -
+        (n : ℝ) * ((n : ℝ) - 1) * (1 - p) ^ n := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [sum_range_succ, ih]
+    push_cast
+    field_simp [hp]
+    ring
+
 theorem geometric_second_factorial_moment_algebra {p : ℝ} (hp : p ≠ 0) :
     2 * (1 - p) / p ^ 2 = 2 * ((1 / p) ^ 2 - 1 / p) := by
   field_simp
+
+/-- **Appendix E exact infinite-series (`tsum`) geometric second factorial moment:**
+    for `0 < p ≤ 1`, `∑' k : ℕ, (k + 1) * k * p * (1 - p)^k = 2 * ((1 / p)^2 - 1 / p)`. -/
+theorem geometric_second_factorial_moment_tsum {p : ℝ} (hp0 : 0 < p) (hp1 : p ≤ 1) :
+    HasSum (fun k : ℕ => ((k : ℝ) + 1) * (k : ℝ) * p * (1 - p) ^ k) (2 * ((1 / p) ^ 2 - 1 / p)) ∧
+      (∑' k : ℕ, ((k : ℝ) + 1) * (k : ℝ) * p * (1 - p) ^ k) = 2 * ((1 / p) ^ 2 - 1 / p) := by
+  have hhas : HasSum (fun k : ℕ => ((k : ℝ) + 1) * (k : ℝ) * p * (1 - p) ^ k)
+      (2 * ((1 / p) ^ 2 - 1 / p)) := by
+    rw [← geometric_second_factorial_moment_algebra hp0.ne',
+      hasSum_iff_tendsto_nat_of_nonneg (fun k => by
+        have : 0 ≤ 1 - p := by linarith
+        positivity)]
+    simp_rw [geometric_second_factorial_moment_partial hp0.ne']
+    have h0 := tendsto_nat_pow_mul_geom_zero 0 (r := 1 - p) (by linarith) (by linarith)
+    have h1 := tendsto_nat_pow_mul_geom_zero 1 (r := 1 - p) (by linarith) (by linarith)
+    have h2 := tendsto_nat_pow_mul_geom_zero 2 (r := 1 - p) (by linarith) (by linarith)
+    simp only [pow_zero, one_mul] at h0
+    simp only [pow_one] at h1
+    have hquad : Filter.Tendsto (fun n : ℕ => (n : ℝ) * ((n : ℝ) - 1) * (1 - p) ^ n)
+        Filter.atTop (nhds 0) := by
+      have heq : (fun n : ℕ => (n : ℝ) * ((n : ℝ) - 1) * (1 - p) ^ n) =
+          (fun n : ℕ => (n : ℝ) ^ 2 * (1 - p) ^ n - (n : ℝ) * (1 - p) ^ n) := by
+        funext n; ring
+      rw [heq]
+      simpa using h2.sub h1
+    have hlim : Filter.Tendsto (fun n : ℕ =>
+        2 * (1 - p) * (1 - (1 - p) ^ n) / p ^ 2 -
+          2 * (n : ℝ) * (1 - p) ^ n / p -
+          (n : ℝ) * ((n : ℝ) - 1) * (1 - p) ^ n)
+        Filter.atTop (nhds (2 * (1 - p) * (1 - 0) / p ^ 2 - 2 * 0 / p - 0)) := by
+      have hterm1 : Filter.Tendsto (fun n : ℕ => 2 * (1 - p) * (1 - (1 - p) ^ n) / p ^ 2)
+          Filter.atTop (nhds (2 * (1 - p) * (1 - 0) / p ^ 2)) :=
+        ((tendsto_const_nhds.mul (tendsto_const_nhds.sub h0)).div_const (p ^ 2))
+      have hterm2 : Filter.Tendsto (fun n : ℕ => 2 * (n : ℝ) * (1 - p) ^ n / p)
+          Filter.atTop (nhds (2 * 0 / p)) := by
+        have : (fun n : ℕ => 2 * (n : ℝ) * (1 - p) ^ n / p) =
+            (fun n : ℕ => 2 * ((n : ℝ) * (1 - p) ^ n) / p) := by funext n; ring
+        rw [this]
+        exact (tendsto_const_nhds.mul h1).div_const p
+      exact (hterm1.sub hterm2).sub hquad
+    simpa using hlim
+  exact ⟨hhas, hhas.tsum_eq⟩
 
 /-- **Appendix E exact `δ` certificates for all four `(4,4,4)` PQSB-legacy rows:**
     - 124-bit main (`N = (30,37,40,43)`): `δ < 8.924 × 10⁻⁶`.
@@ -632,22 +1006,9 @@ theorem correlated_gamma_density_ratio
 /-- Exact single-scalar probability `a_56 = 4 * (Lmax 28 - Lmax 27) / secpQ` over `ℝ`. -/
 noncomputable def a56R : ℝ := (4 * (Lmax 28 - Lmax 27) : ℝ) / (secpQ : ℝ)
 
-/-- Exact single-scalar probability `a_55 = 4 * (Lmax 27 - Lmax 26) / secpQ` over `ℝ`. -/
-noncomputable def a55R : ℝ := (4 * (Lmax 27 - Lmax 26) : ℝ) / (secpQ : ℝ)
-
 private theorem a56R_bounds :
     (46384229 / 100000000000000000 : ℝ) < a56R ∧ a56R < (46384230 / 100000000000000000 : ℝ) := by
   unfold a56R
-  have hq : (0 : ℝ) < secpQ := by unfold secpQ; norm_num
-  constructor
-  · rw [div_lt_div_iff₀ (by norm_num) hq]
-    norm_cast
-  · rw [div_lt_div_iff₀ hq (by norm_num)]
-    norm_cast
-
-private theorem a55R_bounds :
-    (18118839 / 10000000000000000000 : ℝ) < a55R ∧ a55R < (18118840 / 10000000000000000000 : ℝ) := by
-  unfold a55R
   have hq : (0 : ℝ) < secpQ := by unfold secpQ; norm_num
   constructor
   · rw [div_lt_div_iff₀ (by norm_num) hq]
@@ -1055,40 +1416,77 @@ theorem psiPlus_ratio_124 :
 
 end CorrelatedGammaAndPsi
 
-/-! ### 7. Zero-key redraw corrections (Section 5.2.6) -/
+/-! ### 7. Zero-key redraw corrections (Section 5.2.6 & Section 7.3) -/
 
 section ZeroKeyCorrections
 
-/-- **Section 5.2.6, PQSB-segwit zero-key redraw factor (`h = 8`):**
-    `(1 - 2 * 8 / secpQ)⁻¹ < 1 + 2^(-251.8)` (checked as exact integer inequality:
-    `(16 / (secpQ - 16))^10 * 2^2518 < 1`). -/
+/-- **Section 7.3 & Section 5.2.6, PQSB-segwit zero-key redraw integer certificates:**
+    - `h = 8` (`422`, `224`): `(16 / (secpQ - 16))^10 * 2^2519 < 1` (`< 2^(-251.9)`).
+    - `h = 9` (`424`): `(18 / (secpQ - 18))^10 * 2^2518 < 1` (`< 2^(-251.8)`). -/
 theorem segwit_zero_key_factor :
-    (16 : ℕ) ^ 10 * 2 ^ 2518 < (secpQ - 16) ^ 10 := by decide +kernel
+    (16 : ℕ) ^ 10 * 2 ^ 2519 < (secpQ - 16) ^ 10 ∧
+      (18 : ℕ) ^ 10 * 2 ^ 2518 < (secpQ - 18) ^ 10 := by decide +kernel
 
-/-- Exact real form: `(1 - 16 / secpQ)⁻¹ = 1 + 16 / (secpQ - 16)`. -/
-theorem segwit_zero_key_factor_real :
-    (1 - (16 : ℝ) / (secpQ : ℝ))⁻¹ = 1 + 16 / ((secpQ : ℝ) - 16) := by
+/-- Exact real form: `(1 - 2h / secpQ)⁻¹ = 1 + 2h / (secpQ - 2h)`. -/
+theorem segwit_zero_key_factor_real (h : ℕ) (hh : 2 * h < secpQ) :
+    (1 - ((2 * h : ℕ) : ℝ) / (secpQ : ℝ))⁻¹ = 1 + ((2 * h : ℕ) : ℝ) / ((secpQ : ℝ) - ((2 * h : ℕ) : ℝ)) := by
   have hq : (secpQ : ℝ) ≠ 0 := by unfold secpQ; norm_num
-  have hq16 : (secpQ : ℝ) - 16 ≠ 0 := by unfold secpQ; norm_num
-  field_simp [hq, hq16]
+  have hsub : (secpQ : ℝ) - ((2 * h : ℕ) : ℝ) ≠ 0 := by
+    have : ((2 * h : ℕ) : ℝ) < (secpQ : ℝ) := Nat.cast_lt.mpr hh
+    linarith
+  field_simp [hq, hsub]
   ring
 
-/-- **Section 5.2.6, PQSB-legacy zero-key additive error:**
-    `2 / q + ∑_{i=1}^3 2 N_i (m_i + 1) / (q * θ_real) < 2^(-220)` for the 124-bit main
-    and 132-bit `(4,4,4)` parameter rows (where `θ_real = (1 - δ) θ₁ θ₂ θ₃ ≥ 1/4`). -/
-theorem legacy_zero_key_error_124_132 :
+/-- Combined real PQSB-segwit zero-key redraw bounds:
+    `((1 - 16/q)⁻¹ - 1)^10 * 2^2519 < 1` (`h = 8`, §7.3) and
+    `((1 - 18/q)⁻¹ - 1)^10 * 2^2518 < 1` (`h = 9`, §5.2.6). -/
+theorem segwit_zero_key_bounds_real :
+    ((1 - (16 : ℝ) / (secpQ : ℝ))⁻¹ - 1) ^ 10 * (2 ^ 2519 : ℝ) < 1 ∧
+      ((1 - (18 : ℝ) / (secpQ : ℝ))⁻¹ - 1) ^ 10 * (2 ^ 2518 : ℝ) < 1 := by
+  have h8 := segwit_zero_key_factor_real 8 (by decide +kernel)
+  have h9 := segwit_zero_key_factor_real 9 (by decide +kernel)
+  have hq16 : (0 : ℝ) < (secpQ : ℝ) - 16 := by unfold secpQ; norm_num
+  have hq18 : (0 : ℝ) < (secpQ : ℝ) - 18 := by unfold secpQ; norm_num
+  constructor
+  · have heq : (1 - (16 : ℝ) / (secpQ : ℝ))⁻¹ - 1 = (16 : ℝ) / ((secpQ : ℝ) - 16) := by
+      norm_num at h8; linarith
+    rw [heq, div_pow, div_mul_eq_mul_div, div_lt_one (pow_pos hq16 10)]
+    have hcast : (((16 : ℕ) ^ 10 * 2 ^ 2519 : ℕ) : ℝ) < (((secpQ - 16) ^ 10 : ℕ) : ℝ) :=
+      Nat.cast_lt.mpr segwit_zero_key_factor.1
+    rw [Nat.cast_pow, Nat.cast_sub (by decide +kernel : 16 ≤ secpQ)] at hcast
+    simpa only [Nat.cast_mul, Nat.cast_pow, Nat.cast_ofNat] using hcast
+  · have heq : (1 - (18 : ℝ) / (secpQ : ℝ))⁻¹ - 1 = (18 : ℝ) / ((secpQ : ℝ) - 18) := by
+      norm_num at h9; linarith
+    rw [heq, div_pow, div_mul_eq_mul_div, div_lt_one (pow_pos hq18 10)]
+    have hcast : (((18 : ℕ) ^ 10 * 2 ^ 2518 : ℕ) : ℝ) < (((secpQ - 18) ^ 10 : ℕ) : ℝ) :=
+      Nat.cast_lt.mpr segwit_zero_key_factor.2
+    rw [Nat.cast_pow, Nat.cast_sub (by decide +kernel : 18 ≤ secpQ)] at hcast
+    simpa only [Nat.cast_mul, Nat.cast_pow, Nat.cast_ofNat] using hcast
+
+private theorem choose_230_3 : Nat.choose 230 3 = 2001460 := by
+  rw [Nat.choose_eq_descFactorial_div_factorial]; decide
+private theorem choose_227_4 : Nat.choose 227 4 = 107734200 := by
+  rw [choose_four_eq]; decide
+private theorem choose_223_5 : Nat.choose 223 5 = 4392741639 := by
+  rw [Nat.choose_eq_descFactorial_div_factorial]; decide
+
+/-- **Section 5.2.6, PQSB-legacy zero-key additive error certificates:**
+    - 124-bit main & 132-bit `(4,4,4)` (with `θ_real ≥ 1/4`): `< 2^(-220)`.
+    - 140-bit `(3,4,5)` (with `θ_real ≥ 3/100000`): `< 2^(-203)`. -/
+theorem legacy_zero_key_error_124_132_140 :
     let num124 := 2 + 8 * (37 * (Nat.choose 206 4 + 1) + 40 * (Nat.choose 202 4 + 1) +
         43 * (Nat.choose 198 4 + 1))
     let num132 := 2 + 8 * (26 * (Nat.choose 222 4 + 1) + 26 * (Nat.choose 218 4 + 1) +
         27 * (Nat.choose 214 4 + 1))
-    num124 * 2 ^ 220 < secpQ ∧ num132 * 2 ^ 220 < secpQ := by
+    let num140 := 6 + 200000 * (29 * (Nat.choose 230 3 + 1) + 30 * (Nat.choose 227 4 + 1) +
+        28 * (Nat.choose 223 5 + 1))
+    num124 * 2 ^ 220 < secpQ ∧ num132 * 2 ^ 220 < secpQ ∧ num140 * 2 ^ 203 < 3 * secpQ := by
   dsimp only
-  rw [choose_206_4, choose_202_4, choose_198_4, choose_222_4, choose_218_4, choose_214_4]
+  rw [choose_206_4, choose_202_4, choose_198_4, choose_222_4, choose_218_4, choose_214_4,
+    choose_230_3, choose_227_4, choose_223_5]
   decide +kernel
 
-/-- Exact real consequence when `1 / 4 ≤ θ_real` (which holds for 124-bit main and 132-bit `(4,4,4)`
-    since `θ_1 θ_2 θ_3 ≥ 0.71 * 0.67 * 0.65 > 0.30` and `1 - δ > 0.99999`):
-    `2 / q + ∑ 2 N_i (m_i + 1) / (q * θ_real) < 2^(-220)`. -/
+/-- Exact real consequence when `1 / 4 ≤ θ_real` (`2 / q + ∑ 2 N_i (m_i + 1) / (q * θ_real) < 2^(-220)`). -/
 theorem legacy_zero_key_bound_real {N1 N2 N3 m1 m2 m3 : ℕ} {θ_real : ℝ}
     (hθ : (1 / 4 : ℝ) ≤ θ_real)
     (hnum : (2 + 8 * (N1 * (m1 + 1) + N2 * (m2 + 1) + N3 * (m3 + 1))) * 2 ^ 220 < secpQ) :
@@ -1125,6 +1523,102 @@ theorem legacy_zero_key_bound_real {N1 N2 N3 m1 m2 m3 : ℕ} {θ_real : ℝ}
       ((2 : ℝ) + 8 * ((N1 : ℝ) * (m1 + 1) + (N2 : ℝ) * (m2 + 1) + (N3 : ℝ) * (m3 + 1))) /
         (secpQ : ℝ) := by ring
   linarith
+
+/-- Discharges `1/4 ≤ (1 - δ) θ₁ θ₂ θ₃` for the 124-bit main `(4,4,4)` row, giving an
+    unconditional real `< 2^(-220)` zero-key redraw bound. -/
+theorem legacy_zero_key_124_unconditional :
+    let m1 := Nat.choose 206 4
+    let m2 := Nat.choose 202 4
+    let m3 := Nat.choose 198 4
+    let δ := reuseDelta secpQ 37 40 43 (Lmax 28) (Lmax 28) (Lmax 28)
+    let θ_real := (1 - δ) * (1 - (1 - 37 * a56R) ^ m1) * (1 - (1 - 40 * a56R) ^ m2) *
+      (1 - (1 - 43 * a56R) ^ m3)
+    (1 / 4 : ℝ) ≤ θ_real ∧
+      (2 : ℝ) / (secpQ : ℝ) +
+        (2 * (37 : ℝ) * (m1 + 1) + 2 * (40 : ℝ) * (m2 + 1) + 2 * (43 : ℝ) * (m3 + 1)) /
+          ((secpQ : ℝ) * θ_real) < (2 ^ 220 : ℝ)⁻¹ := by
+  dsimp only
+  rw [choose_206_4, choose_202_4, choose_198_4]
+  obtain ⟨ha_lo, ha_hi⟩ := a56R_bounds
+  have hδ_hi : reuseDelta secpQ 37 40 43 (Lmax 28) (Lmax 28) (Lmax 28) < 8924 / 1000000000 := by
+    unfold reuseDelta
+    rw [div_lt_div_iff₀ (by unfold secpQ; norm_num) (by norm_num)]
+    exact_mod_cast reuseDelta_secp_bounds.1
+  have hth1 : (71 / 100 : ℝ) ≤ 1 - (1 - 37 * a56R) ^ 72867865 :=
+    (by norm_num : (71 / 100 : ℝ) ≤ 1 - ((1366 / 1000 : ℝ) ^ 4)⁻¹).trans
+      (one_sub_pow_lower_of_rat (x := 37 * a56R) (by linarith only [ha_hi]) 72867865
+        (y := 1250 / 1000) (r := 1366 / 1000) (by norm_num) (by push_cast; linarith only [ha_lo])
+        (by norm_num) (by norm_num))
+  have hth2 : (71 / 100 : ℝ) ≤ 1 - (1 - 40 * a56R) ^ 67331650 :=
+    (by norm_num : (71 / 100 : ℝ) ≤ 1 - ((1366 / 1000 : ℝ) ^ 4)⁻¹).trans
+      (one_sub_pow_lower_of_rat (x := 40 * a56R) (by linarith only [ha_hi]) 67331650
+        (y := 1249 / 1000) (r := 1366 / 1000) (by norm_num) (by push_cast; linarith only [ha_lo])
+        (by norm_num) (by norm_num))
+  have hth3 : (71 / 100 : ℝ) ≤ 1 - (1 - 43 * a56R) ^ 62117055 :=
+    (by norm_num : (71 / 100 : ℝ) ≤ 1 - ((1363 / 1000 : ℝ) ^ 4)⁻¹).trans
+      (one_sub_pow_lower_of_rat (x := 43 * a56R) (by linarith only [ha_hi]) 62117055
+        (y := 12389 / 10000) (r := 1363 / 1000) (by norm_num) (by push_cast; linarith only [ha_lo])
+        (by norm_num) (by norm_num))
+  have h1mδ : (999 / 1000 : ℝ) ≤ 1 - reuseDelta secpQ 37 40 43 (Lmax 28) (Lmax 28) (Lmax 28) := by
+    linarith only [hδ_hi]
+  have hθ : (1 / 4 : ℝ) ≤ (1 - reuseDelta secpQ 37 40 43 (Lmax 28) (Lmax 28) (Lmax 28)) *
+      (1 - (1 - 37 * a56R) ^ 72867865) * (1 - (1 - 40 * a56R) ^ 67331650) *
+      (1 - (1 - 43 * a56R) ^ 62117055) := by
+    have h1 := mul_le_mul h1mδ hth1 (by norm_num) (by linarith only [h1mδ])
+    have h2 := mul_le_mul h1 hth2 (by norm_num) (by positivity)
+    have h3 := mul_le_mul h2 hth3 (by norm_num) (by positivity)
+    exact (by norm_num : (1 / 4 : ℝ) ≤ (999 / 1000) * (71 / 100) * (71 / 100) * (71 / 100)).trans h3
+  have hnum := legacy_zero_key_error_124_132_140.1
+  rw [choose_206_4, choose_202_4, choose_198_4] at hnum
+  exact ⟨hθ, legacy_zero_key_bound_real hθ hnum⟩
+
+/-- Discharges `1/4 ≤ (1 - δ) θ₁ θ₂ θ₃` for the 132-bit `(4,4,4)` row, giving an
+    unconditional real `< 2^(-220)` zero-key redraw bound. -/
+theorem legacy_zero_key_132_unconditional :
+    let m1 := Nat.choose 222 4
+    let m2 := Nat.choose 218 4
+    let m3 := Nat.choose 214 4
+    let δ := reuseDelta secpQ 26 26 27 (Lmax 28) (Lmax 28) (Lmax 28)
+    let θ_real := (1 - δ) * (1 - (1 - 26 * a56R) ^ m1) * (1 - (1 - 26 * a56R) ^ m2) *
+      (1 - (1 - 27 * a56R) ^ m3)
+    (1 / 4 : ℝ) ≤ θ_real ∧
+      (2 : ℝ) / (secpQ : ℝ) +
+        (2 * (26 : ℝ) * (m1 + 1) + 2 * (26 : ℝ) * (m2 + 1) + 2 * (27 : ℝ) * (m3 + 1)) /
+          ((secpQ : ℝ) * θ_real) < (2 ^ 220 : ℝ)⁻¹ := by
+  dsimp only
+  rw [choose_222_4, choose_218_4, choose_214_4]
+  obtain ⟨ha_lo, ha_hi⟩ := a56R_bounds
+  have hδ_hi : reuseDelta secpQ 26 26 27 (Lmax 28) (Lmax 28) (Lmax 28) < 3875 / 1000000000 := by
+    unfold reuseDelta
+    rw [div_lt_div_iff₀ (by unfold secpQ; norm_num) (by norm_num)]
+    exact_mod_cast reuseDelta_secp_bounds.2.1
+  have hth1 : (69 / 100 : ℝ) ≤ 1 - (1 - 26 * a56R) ^ 98491965 :=
+    (by norm_num : (69 / 100 : ℝ) ≤ 1 - ((1345 / 1000 : ℝ) ^ 4)⁻¹).trans
+      (one_sub_pow_lower_of_rat (x := 26 * a56R) (by linarith only [ha_hi]) 98491965
+        (y := 1187 / 1000) (r := 1345 / 1000) (by norm_num) (by push_cast; linarith only [ha_lo])
+        (by norm_num) (by norm_num))
+  have hth2 : (66 / 100 : ℝ) ≤ 1 - (1 - 26 * a56R) ^ 91537110 :=
+    (by norm_num : (66 / 100 : ℝ) ≤ 1 - ((1317 / 1000 : ℝ) ^ 4)⁻¹).trans
+      (one_sub_pow_lower_of_rat (x := 26 * a56R) (by linarith only [ha_hi]) 91537110
+        (y := 1103 / 1000) (r := 1317 / 1000) (by norm_num) (by push_cast; linarith only [ha_lo])
+        (by norm_num) (by norm_num))
+  have hth3 : (65 / 100 : ℝ) ≤ 1 - (1 - 27 * a56R) ^ 84957251 :=
+    (by norm_num : (65 / 100 : ℝ) ≤ 1 - ((1304 / 1000 : ℝ) ^ 4)⁻¹).trans
+      (one_sub_pow_lower_of_rat (x := 27 * a56R) (by linarith only [ha_hi]) 84957251
+        (y := 1063 / 1000) (r := 1304 / 1000) (by norm_num) (by push_cast; linarith only [ha_lo])
+        (by norm_num) (by norm_num))
+  have h1mδ : (999 / 1000 : ℝ) ≤ 1 - reuseDelta secpQ 26 26 27 (Lmax 28) (Lmax 28) (Lmax 28) := by
+    linarith only [hδ_hi]
+  have hθ : (1 / 4 : ℝ) ≤ (1 - reuseDelta secpQ 26 26 27 (Lmax 28) (Lmax 28) (Lmax 28)) *
+      (1 - (1 - 26 * a56R) ^ 98491965) * (1 - (1 - 26 * a56R) ^ 91537110) *
+      (1 - (1 - 27 * a56R) ^ 84957251) := by
+    have h1 := mul_le_mul h1mδ hth1 (by norm_num) (by linarith only [h1mδ])
+    have h2 := mul_le_mul h1 hth2 (by norm_num) (by positivity)
+    have h3 := mul_le_mul h2 hth3 (by norm_num) (by positivity)
+    exact (by norm_num : (1 / 4 : ℝ) ≤ (999 / 1000) * (69 / 100) * (66 / 100) * (65 / 100)).trans h3
+  have hnum := legacy_zero_key_error_124_132_140.2.1
+  rw [choose_222_4, choose_218_4, choose_214_4] at hnum
+  exact ⟨hθ, legacy_zero_key_bound_real hθ hnum⟩
 
 end ZeroKeyCorrections
 

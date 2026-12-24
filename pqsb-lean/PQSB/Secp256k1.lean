@@ -20,6 +20,12 @@ hypotheses across `PQSB`:
    `segwit_nopins_secp_unconditional`, `legacy_search_bound_secp_unconditional`,
    `tagged_secp_unconditional`, `tag113_forgery_{64,72,80,88,95,96}_unconditional`) with no
    `CurveData` or `[Fact secpQ.Prime]` parameters.
+
+Scope note: `Secp256k1Subgroup := AddSubgroup.zmultiples secpG` is the cyclic subgroup `⟨G⟩` of
+exact prime order `secpQ` on `y² = x³ + 7` over `𝔽_secpP`, which discharges every `CurveData`
+axiom assumed by `ECDSA.lean` / `Lemma1.lean`. Cofactor 1 (`⟨G⟩ = secpW.Point`, which follows
+mathematically from Hasse's bound `|secpP + 1 - #secpW.Point| ≤ 2√secpP` and `secpQ ∣ #secpW.Point`)
+is not proved in Lean here.
 -/
 module
 

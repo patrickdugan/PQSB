@@ -497,6 +497,80 @@ theorem tag224_vectors :
     ∧ (tag224PoolRun (List.finRange 113) tag224Vec2 tag224Vec2Tags).map (fun r => List.ofFn r.1)
       = some [30, 109, 13, 48, 35, 54, 74, 97] := by decide +kernel
 
+/-- **Symbolic pick-code run of `AlBllCllllf 224` (`N = 113, h = 8, c = 3`)** using `MultiPins113`'s
+    symbolic stack machine, verifying all 19 fixed depths, `RollShape` at every variable `OP_ROLL`,
+    cleanup of 102 pool entries (`51 OP_2DROP`), and the resulting 33-item ECDSA stack. -/
+def tag224SymRun : Option (TagLog × List TagItem) := do
+  let s : TagLog × List TagItem := (⟨[], []⟩, tag113InitStack)
+  -- pin 1 (`w_7`, `w_1`, `2`-join)
+  let s ← symFetch (.num 7) false 143 s
+  let s ← symFetch (.num 1) false 114 s
+  let s ← symJoin 1 2 s
+  let s ← symVar (.joined 1) s
+  let s ← symFetch (.tag 1) false 155 s
+  let s ← symDigest s
+  -- position 1
+  let s ← symLookup 1 114 s
+  -- pin 2 (`w_3`, `w_2`, `2`-join)
+  let s ← symFetch (.num 3) false 121 s
+  let s ← symFetch (.num 2) false 117 s
+  let s ← symJoin 2 2 s
+  let s ← symVar (.joined 2) s
+  let s ← symFetch (.tag 2) false 151 s
+  let s ← symDigest s
+  -- positions 2, 3
+  let s ← symLookup 2 117 s
+  let s ← symLookup 3 119 s
+  -- pin 3 (`w_6`, `w_5`, `w_4`, `4`-join)
+  let s ← symFetch (.num 6) false 131 s
+  let s ← symFetch (.num 5) false 127 s
+  let s ← symFetch (.num 4) false 123 s
+  let s ← symJoin 3 3 s
+  let s ← symVar (.joined 3) s
+  let s ← symFetch (.tag 3) false 145 s
+  let s ← symDigest s
+  -- positions 4 to 7
+  let s ← symLookup 4 123 s
+  let s ← symLookup 5 125 s
+  let s ← symLookup 6 127 s
+  let s ← symLookup 7 129 s
+  -- position 8 (free lookup)
+  let s ← symFetch (.num 8) false 131 s
+  let s ← symLookup 8 132 s
+  -- 51 OP_2DROP
+  if (s.2.take 102).all (· == .pool) ∧ 102 ≤ s.2.length then some (s.1, s.2.drop 102) else none
+
+/-- The 19 fixed fetches of `AlBllCllllf 224` as `(d, t, n, P)`. -/
+def tag224Fetches : List (ℕ × ℕ × ℕ × ℕ) :=
+  [(143, 0, 0, 113), (114, 1, 1, 113), (155, 3, 2, 112), (114, 2, 1, 111), (121, 1, 1, 111),
+   (117, 2, 2, 111), (151, 4, 3, 110), (117, 3, 2, 109), (119, 2, 1, 108), (131, 1, 1, 108),
+   (127, 2, 2, 108), (123, 3, 3, 108), (145, 5, 4, 107), (123, 4, 3, 106), (125, 3, 2, 105),
+   (127, 2, 1, 104), (129, 1, 0, 103), (131, 0, 0, 103), (132, 1, 0, 102)]
+
+theorem tag224_symbolic_depths :
+    (tag224SymRun.map fun r => r.1.fetches) = some tag224Fetches
+    ∧ (tag224SymRun.map fun r => r.1.rolls.map fun st => (aboveOf st).length)
+        = some [2, 1, 3, 2, 1, 4, 3, 2, 1, 0, 0]
+    ∧ (tag224SymRun.map fun r => r.1.rolls.map fun st => st.count .pool)
+        = some [113, 112, 111, 110, 109, 108, 107, 106, 105, 104, 103]
+    ∧ (tag224SymRun.map Prod.snd) = some tag113EcdsaStack := by decide +kernel
+
+theorem tag224_rolls_shape :
+    ∃ r, tag224SymRun = some r ∧ ∀ st ∈ r.1.rolls, RollShape st := by
+  refine ⟨_, Option.get_mem (by decide +kernel : tag224SymRun.isSome), ?_⟩
+  decide +kernel
+
+theorem tag224_stack_soundness_arith :
+    tag224Fetches.length = 19
+    ∧ tag224Fetches.all (fun f => decide (f.2.2.2 + f.2.1 ≤ f.1)) = true
+    ∧ tag224Fetches.all (fun f => decide (113 + f.2.2.1 ≤ f.1)) = true
+    ∧ tag224Fetches.all (fun f => decide (f.1 ≤ 155)) = true
+    ∧ (tag224Fetches.filter (fun f => decide (128 ≤ f.1))).length = 8
+    ∧ 113 - 11 = 102 ∧ 2 * 51 = 102
+    ∧ (∀ w0 : ℕ, w0 - (5 * 8 + 3) = 1 ↔ w0 = 44) := by
+  refine ⟨by decide, by decide, by decide, by decide, by decide, by norm_num, by norm_num,
+    fun w0 => by omega⟩
+
 /-! ### Layout 2: `AllBlClllllf` / `424` (`N = 82, h = 9, c = 3, cap = 4`, levels 77, 85, 93) -/
 
 section Tag424
@@ -1014,5 +1088,98 @@ theorem tag424_vectors :
       = some [22, 32, 65, 75, 52, 26, 62, 22, 33]
     ∧ (tag424PoolRun (List.finRange 82) tag424Vec2 tag424Vec2Tags).map (fun r => List.ofFn r.1)
       = some [82, 46, 21, 46, 44, 25, 31, 8, 18] := by decide +kernel
+
+/-- Initial 49-item witness stack of `AllBlClllllf 424` (`h = 9, c = 3`), top first. -/
+def tag424Witness : List TagItem :=
+  let grp (ℓ : ℕ) : List TagItem := [.num ℓ, .pubB ℓ, .opening ℓ, .pubA ℓ, .shortSig ℓ]
+  grp 1 ++ grp 2 ++ grp 3 ++ grp 4 ++ grp 5 ++ grp 6 ++ grp 7 ++ grp 8 ++ grp 9 ++
+    [.tag 3, .tag 2, .tag 1, .sigOrd]
+
+/-- Initial stack of `AllBlClllllf 424`: 82 pool entries above the 49 witness items. -/
+def tag424InitStack : List TagItem := List.replicate 82 .pool ++ tag424Witness
+
+/-- Expected 37-item ECDSA stack left after `AllBlClllllf 424` pick + cleanup phase. -/
+def tag424EcdsaStack : List TagItem :=
+  let egrp (ℓ : ℕ) : List TagItem := [.pubB ℓ, .opening ℓ, .pubA ℓ, .shortSig ℓ]
+  egrp 1 ++ egrp 2 ++ egrp 3 ++ egrp 4 ++ egrp 5 ++ egrp 6 ++ egrp 7 ++ egrp 8 ++ egrp 9 ++
+    [.sigOrd]
+
+/-- **Symbolic pick-code run of `AllBlClllllf 424` (`N = 82, h = 9, c = 3`)** using `MultiPins113`'s
+    symbolic stack machine, verifying all 21 fixed depths, `RollShape` at every variable `OP_ROLL`,
+    cleanup of 70 pool entries (`35 OP_2DROP`), and the resulting 37-item ECDSA stack. -/
+def tag424SymRun : Option (TagLog × List TagItem) := do
+  let s : TagLog × List TagItem := (⟨[], []⟩, tag424InitStack)
+  -- pin 1 (`w_8`, `w_2`, `w_1`, `4`-join)
+  let s ← symFetch (.num 8) false 117 s
+  let s ← symFetch (.num 2) false 88 s
+  let s ← symFetch (.num 1) false 84 s
+  let s ← symJoin 1 3 s
+  let s ← symVar (.joined 1) s
+  let s ← symFetch (.tag 1) false 129 s
+  let s ← symDigest s
+  -- positions 1, 2
+  let s ← symLookup 1 84 s
+  let s ← symLookup 2 86 s
+  -- pin 2 (`w_7`, `w_3`, `2`-join)
+  let s ← symFetch (.num 7) false 108 s
+  let s ← symFetch (.num 3) false 89 s
+  let s ← symJoin 2 2 s
+  let s ← symVar (.joined 2) s
+  let s ← symFetch (.tag 2) false 123 s
+  let s ← symDigest s
+  -- position 3
+  let s ← symLookup 3 89 s
+  -- pin 3 (`w_6`, `w_5`, `w_4`, `4`-join)
+  let s ← symFetch (.num 6) false 101 s
+  let s ← symFetch (.num 5) false 97 s
+  let s ← symFetch (.num 4) false 93 s
+  let s ← symJoin 3 3 s
+  let s ← symVar (.joined 3) s
+  let s ← symFetch (.tag 3) false 119 s
+  let s ← symDigest s
+  -- positions 4 to 8
+  let s ← symLookup 4 93 s
+  let s ← symLookup 5 95 s
+  let s ← symLookup 6 97 s
+  let s ← symLookup 7 99 s
+  let s ← symLookup 8 101 s
+  -- position 9 (free lookup)
+  let s ← symFetch (.num 9) false 103 s
+  let s ← symLookup 9 104 s
+  -- 35 OP_2DROP
+  if (s.2.take 70).all (· == .pool) ∧ 70 ≤ s.2.length then some (s.1, s.2.drop 70) else none
+
+/-- The 21 fixed fetches of `AllBlClllllf 424` as `(d, t, n, P)`. -/
+def tag424Fetches : List (ℕ × ℕ × ℕ × ℕ) :=
+  [(117, 0, 0, 82), (88, 1, 1, 82), (84, 2, 2, 82), (129, 4, 3, 81), (84, 3, 2, 80),
+   (86, 2, 1, 79), (108, 1, 1, 79), (89, 2, 2, 79), (123, 4, 3, 78), (89, 3, 2, 77),
+   (101, 2, 2, 77), (97, 3, 3, 77), (93, 4, 4, 77), (119, 6, 5, 76), (93, 5, 4, 75),
+   (95, 4, 3, 74), (97, 3, 2, 73), (99, 2, 1, 72), (101, 1, 0, 71), (103, 0, 0, 71),
+   (104, 1, 0, 70)]
+
+theorem tag424_symbolic_depths :
+    tag424Witness.length = 49
+    ∧ (tag424SymRun.map fun r => r.1.fetches) = some tag424Fetches
+    ∧ (tag424SymRun.map fun r => r.1.rolls.map fun st => (aboveOf st).length)
+        = some [3, 2, 1, 3, 2, 5, 4, 3, 2, 1, 0, 0]
+    ∧ (tag424SymRun.map fun r => r.1.rolls.map fun st => st.count .pool)
+        = some [82, 81, 80, 79, 78, 77, 76, 75, 74, 73, 72, 71]
+    ∧ (tag424SymRun.map Prod.snd) = some tag424EcdsaStack := by decide +kernel
+
+theorem tag424_rolls_shape :
+    ∃ r, tag424SymRun = some r ∧ ∀ st ∈ r.1.rolls, RollShape st := by
+  refine ⟨_, Option.get_mem (by decide +kernel : tag424SymRun.isSome), ?_⟩
+  decide +kernel
+
+theorem tag424_stack_soundness_arith :
+    tag424Fetches.length = 21
+    ∧ tag424Fetches.all (fun f => decide (f.2.2.2 + f.2.1 ≤ f.1)) = true
+    ∧ tag424Fetches.all (fun f => decide (82 + f.2.2.1 ≤ f.1)) = true
+    ∧ tag424Fetches.all (fun f => decide (f.1 ≤ 129)) = true
+    ∧ (tag424Fetches.filter (fun f => decide (128 ≤ f.1))).length = 1
+    ∧ 82 - 12 = 70 ∧ 2 * 35 = 70
+    ∧ (∀ w0 : ℕ, w0 - (5 * 9 + 3) = 1 ↔ w0 = 49) := by
+  refine ⟨by decide, by decide, by decide, by decide, by decide, by norm_num, by norm_num,
+    fun w0 => by omega⟩
 
 end PQSB

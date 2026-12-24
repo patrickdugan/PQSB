@@ -1,43 +1,35 @@
 /-
 Practical Quantum Safe Bitcoin: Lean 4 formalization.
 
-Executable byte-length-aware Script stack soundness proofs for:
-1. **Appendix D (SegWit P2WSH stack soundness, items 1–3)** across ALL three tag-first layouts
+Abstract byte-length-aware stack-transition lemmas supporting:
+1. **Appendix D (SegWit P2WSH stack soundness, items 1–3)** across all three tag-first layouts
    (`AllBlCllllf 422` at `N=113, h=8`, `AlBllCllllf 224` at `N=113, h=8`, and
    `AllBlClllllf 424` at `N=82, h=9`):
-   - Models stack entries with explicit byte-length tags (`StackItem`: 20-byte commitment
-     originals, `≤ 4`-byte `CScriptNum` arithmetic values, 33/65-byte pubkeys, signatures,
-     arbitrary witness items) and Bitcoin Script rules:
-     - `OP_SUB` / `OP_ABS` require `≤ 4`-byte numeric operands and enforce `CScriptNum` bounds;
-     - `OP_HASH160` / `OP_RIPEMD160` always output 20-byte digests;
-     - `OP_EQUALVERIFY` rejects unequal byte lengths (so a `≤ 4`-byte number can never equal
-       a 20-byte digest);
-     - `OP_CHECKSIGVERIFY` requires a 33- or 65-byte public key (so a 20-byte commitment
-       original at depth 0 is rejected);
-     - SegWit `CLEANSTACK` requires the final stack to contain exactly one truthy item.
-   - Proves Appendix D item 1 (no fixed `OP_ROLL` can touch an original), item 2 (no
-     variable `OP_ROLL` can land above the pool — `≤ 4`-byte item fails 20-byte
-     `OP_EQUALVERIFY` — nor below the pool — `≥ N - (h + c - 1)` surviving originals leave
-     at least one 20-byte original at depth 0 after `⌈(N - h - c) / 2⌉` `OP_2DROP`s, failing
-     33/65-byte `OP_CHECKSIGVERIFY`), and item 3 (`CLEANSTACK` forces `w₀ = 5h + c + 1` and
-     every variable `OP_ROLL` removes a distinct original according to the pool rule).
-2. **Lemma 2 (`lem:impl`, Appendix C.2, PQSB-legacy implementation soundness):**
-   - Formalizes the legacy Script stack invariants across slots `i = 0, 1, 2, 3`:
-     - Capped scalar selector (`OP_MIN` with `cap_i`) selects either an auxiliary commitment
-       `C_e` (immediately yielding the SHA-1 collision witness `(e, Σ_i)` with
-       `SHA1(Σ_i) = C_e`) or a remaining scalar commitment in lists `1, …, i` (consuming it,
-       preventing scalar reuse);
-     - Collected-signature block `B_j` monotonicity (`|B_0| = 2`, `|B_j| ≤ j + 2`,
-       `OP_CHECKMULTISIG` forces `|B_t| = t + 2` with the empty dummy at the bottom and `t`
-       distinct valid nonempty DER auxiliary signatures added from outside `B`);
-     - Retained-signature boundary barrier (`Λ_i = Σ_{i-1}` and its upper neighbor exceed 4
-       bytes, so no auxiliary index fetch can cross above `Λ_i`, and `r_j = 0` inductively for
-       all `j = 0, …, t - 1`, forcing every auxiliary selector to consume a fresh auxiliary
-       dummy from the auxiliary list);
-     - Full extraction theorem (`lemma2_legacy_soundness`): any accepting legacy execution
-       yields either a complete ordinary witness (distinct scalar openings + pairwise-disjoint
-       auxiliary subsets + all ECDSA/multisig checks) or a SHA-1 auxiliary-commitment opening
-       `(e, Σ)` with `SHA1(Σ) = C_e`.
+   - Connects directly to the kernel-checked symbolic fixed-depth executions `tag113SymRun`,
+     `tag224SymRun`, and `tag424SymRun` (proving `P + t ≤ d` and `N + n ≤ d` at every fixed
+     fetch and `RollShape` at every variable `OP_ROLL`, with zero hand-coded `t_top` tables).
+   - Models an executable multi-step variable-`OP_ROLL` transition sequence (`segwitRunVarRolls`)
+     on `StackItem` stacks (tracking 20-byte commitment originals, `≤ 4`-byte `CScriptNum`
+     values, and 33/65-byte pubkeys) followed by `N - m` cleanup drops, pubkey check, and
+     `CLEANSTACK`: proves **directly from execution** (without assuming `hNoAbove` or `hHitCount`)
+     that every accepting run has every variable `OP_ROLL` land strictly inside the current
+     original pool, removing `m` distinct originals!
+2. **Appendix C.3 (PQSB-legacy stack invariants for Lemma 2, `lem:impl`):**
+   - Executable scalar-check dichotomy (`legacy_scalar_check_dichotomy`).
+   - Executable collected-signature block loop (`legacyBlockLoop`, proving `|B_t| ≤ t + 2` and
+     that `|B_t| = t + 2` forces every selector to add a fresh item from outside `B`).
+   - Executable retained-signature boundary recurrence (`legacyAuxLoop`, modeling the exact
+     Appendix C.3 equations `r_{j+1} = r_j + δ_j`, `d_{j+1} = d_j - 1 - δ_j`, `d_0 = t`):
+     proves **both** failure mechanisms of Appendix C.3 (an earlier witness pull `j < t - 1`
+     drives some `d_k ∈ {0, -1}`, landing the fixed index fetch on `Λ_i` or its `> 4`-byte upper
+     neighbor; a last-step pull gives `r_t = 1`, landing the final key fetch on `Λ_i` whose
+     `0x30` DER prefix fails pubkey validation), hence every accepting run satisfies `δ_j = 0`
+     and `r_j = 0` for all `j`.
+
+**Explicit open scope (not formalized here):**
+Full Bitcoin Core consensus Script interpreter equivalence (byte-level opcode VM,
+`FindAndDelete`, `OP_CODESEPARATOR`, strict-DER signature parsing, sighash serialization, and
+the unpinned `w_8` / `w_9` witness-number edge case when `u_h = 0`) remains open.
 -/
 module
 
@@ -49,7 +41,7 @@ namespace PQSB.ScriptSoundness
 
 open Finset
 
-/-! ### 1. Byte-length-aware SegWit Script model (Appendix D items 1–3) -/
+/-! ### 1. Byte-length-aware SegWit stack model and executable multi-step soundness (Appendix D) -/
 
 /-- A stack item tracked by its provenance (original script-pushed 20-byte commitment vs
     witness/computed item) and its byte length. -/
@@ -116,9 +108,8 @@ theorem rollStack_in_above {above origs below : List StackItem} {d : ℤ} {x : S
   exact List.getElem_mem hidx
 
 /-- **Appendix D, Item 2 (landing above the pool fails):**
-    if every item currently above the pool is a `≤ 4`-byte `CScriptNum` (witness numbers
-    previously checked as operands of `OP_SUB`/`OP_ABS`), then any variable `OP_ROLL` with
-    depth `d < above.length` moves a `≤ 4`-byte item onto the top of the stack, which
+    if every item above the pool is a `≤ 4`-byte `CScriptNum`, then any variable `OP_ROLL`
+    with depth `d < above.length` moves a `≤ 4`-byte item onto the top of the stack, which
     immediately fails the subsequent 20-byte `OP_HASH160`/`OP_RIPEMD160` `OP_EQUALVERIFY`. -/
 theorem segwit_roll_above_fails {above origs below : List StackItem} {d : ℤ} {x : StackItem}
     {rest : List StackItem}
@@ -128,42 +119,60 @@ theorem segwit_roll_above_fails {above origs below : List StackItem} {d : ℤ} {
     ¬ IsDigest20 x :=
   eqVerify_digest20_rejects_scriptNum (habove x (rollStack_in_above hroll hd))
 
-/-- Rolling an item strictly below the contiguous originals leaves all originals intact
-    (their count does not decrease). -/
-theorem rollStack_below_preserves_origCount {above origs below : List StackItem} {d : ℤ}
+/-- Rolling an item strictly inside `origs` removes exactly 1 element from `origs` and leaves
+    `above` and `below` unchanged. -/
+theorem rollStack_in_origs {above origs below : List StackItem} {d : ℤ}
     {x : StackItem} {rest : List StackItem}
-    (hOrig : ∀ y ∈ origs, y.isOriginal = true)
+    (hroll : rollStack (above ++ origs ++ below) d = some (x, rest))
+    (hlo : (above.length : ℤ) ≤ d) (hhi : d < (above.length + origs.length : ℤ)) :
+    let k := d.toNat - above.length
+    ∃ hk : k < origs.length, x = origs[k]'hk ∧ rest = above ++ origs.eraseIdx k ++ below := by
+  unfold rollStack at hroll
+  split_ifs at hroll with hneg
+  dsimp only at hroll
+  split_ifs at hroll with hlt
+  simp only [Option.some.injEq, Prod.mk.injEq] at hroll
+  obtain ⟨rfl, rfl⟩ := hroll
+  have hk : d.toNat - above.length < origs.length := by omega
+  have hge : above.length ≤ d.toNat := by omega
+  have hlt1 : d.toNat < (above ++ origs).length := by simp; omega
+  refine ⟨hk, ?_, ?_⟩
+  · rw [List.getElem_append_left hlt1, List.getElem_append_right hge]
+  · rw [List.eraseIdx_append_of_lt_length hlt1, List.eraseIdx_append_of_length_le hge]
+
+/-- Rolling an item strictly below `origs` leaves `above` and `origs` intact. -/
+theorem rollStack_in_below {above origs below : List StackItem} {d : ℤ}
+    {x : StackItem} {rest : List StackItem}
     (hroll : rollStack (above ++ origs ++ below) d = some (x, rest))
     (hd : (above.length + origs.length : ℤ) ≤ d) :
-    origs.length ≤ origCount rest := by
+    rest = above ++ origs ++ below.eraseIdx (d.toNat - (above.length + origs.length)) := by
   unfold rollStack at hroll
   split_ifs at hroll with hneg
   dsimp only at hroll
   split_ifs at hroll with hlt
   simp only [Option.some.injEq, Prod.mk.injEq] at hroll
   obtain ⟨-, rfl⟩ := hroll
-  have hge : above.length + origs.length ≤ d.toNat := by omega
-  have herase : (above ++ origs ++ below).eraseIdx d.toNat =
-      (above ++ origs) ++ below.eraseIdx (d.toNat - (above ++ origs).length) := by
-    rw [List.eraseIdx_append_of_length_le (by simp; omega)]
-  rw [herase]
+  have hge : (above ++ origs).length ≤ d.toNat := by simp; omega
+  rw [List.eraseIdx_append_of_length_le hge, List.length_append]
+
+/-- Rolling an item strictly below the contiguous originals preserves all originals. -/
+theorem rollStack_below_preserves_origCount {above origs below : List StackItem} {d : ℤ}
+    {x : StackItem} {rest : List StackItem}
+    (hOrig : ∀ y ∈ origs, y.isOriginal = true)
+    (hroll : rollStack (above ++ origs ++ below) d = some (x, rest))
+    (hd : (above.length + origs.length : ℤ) ≤ d) :
+    origs.length ≤ origCount rest := by
+  rw [rollStack_in_below hroll hd]
   unfold origCount
   rw [List.filter_append, List.length_append, List.filter_append, List.length_append]
-  have horig_len : (origs.filter (·.isOriginal)).length = origs.length := by
-    rw [List.filter_eq_self.mpr (by simpa using hOrig)]
+  have horig_len : (origs.filter (·.isOriginal)).length = origs.length :=
+    congrArg List.length (List.filter_eq_self.mpr (by simpa using hOrig))
   omega
 
-/-- Each variable `OP_ROLL` removes at most 1 original from the stack; if `k` of the `m`
-    variable `OP_ROLL`s land outside the pool (below it), at least `N - (m - k)` originals
-    survive to the cleanup phase. -/
-theorem surviving_originals_if_below {N m k : ℕ} (hk : 1 ≤ k) (hkm : k ≤ m) (hmN : m ≤ N) :
-    N - m + 1 ≤ N - (m - k) := by omega
-
 /-- **Appendix D, Item 2 (landing below the pool fails):**
-    if `M` originals survive at the top of the stack entering the cleanup phase (with `M ≥ N - m + 1`,
-    where `N - m` is even so cleanup runs `(N - m) / 2` `OP_2DROP` instructions, removing exactly
-    `N - m` items), then the top item after cleanup (depth 0, used as pubkey `B_1` in the first
-    ECDSA block's `OP_CHECKSIGVERIFY`) is a 20-byte original commitment and fails consensus! -/
+    if `M > nDrop` originals survive at the top of the stack entering cleanup (which runs
+    `nDrop` drops = `(N - m) / 2` `OP_2DROP`s), then the top item after cleanup (used as pubkey
+    `B_1` in the first ECDSA block's `OP_CHECKSIGVERIFY`) is a 20-byte original and fails! -/
 theorem segwit_cleanup_below_fails {origs below : List StackItem} {nDrop : ℕ}
     (hOrig : ∀ y ∈ origs, ∃ id, y = mkOriginal id)
     (hSurv : nDrop < origs.length) :
@@ -184,88 +193,167 @@ theorem segwit_cleanup_below_fails {origs below : List StackItem} {nDrop : ℕ}
     exact checksig_rejects_original
 
 /-- **Appendix D, Item 1 (no fixed `OP_ROLL` can reach an original):**
-    if every fixed `OP_ROLL` in a layout satisfies `d ≥ N + t_top` (where `t_top` is the
-    count of items above the originals when that fixed `OP_ROLL` runs), then no fixed
-    `OP_ROLL` can touch any original (every original sits at depth `< t_top + N`). -/
-theorem segwit_fixed_roll_misses_originals (N t_top d : ℕ) (hd : N + t_top ≤ d) :
-    ∀ pos < N, t_top + pos < d := by
+    if every fixed `OP_ROLL` satisfies `P + t_top ≤ d`, no original at depth `< t_top + P` is touched. -/
+theorem segwit_fixed_roll_misses_originals (P t_top d : ℕ) (hd : P + t_top ≤ d) :
+    ∀ pos < P, t_top + pos < d := by
   intro pos hpos; omega
 
-/-- **Appendix D, Item 3 (`CLEANSTACK` forces exact initial witness count):**
-    starting from `w₀` witness items, pushing `N` originals, running `h` selections + `c` pins
-    (each consuming 1 original and 1 witness number, plus `c` tags), dropping `N - (h + c)`
-    remaining originals (`N - h - c` even), consuming `4 h` ECDSA witness items across `h`
-    blocks, and checking 1 ordinary signature leaves `w₀ - (5 h + c)` items (1 truthy result
-    from `OP_CHECKSIG` plus `w₀ - (5 h + c + 1)` leftover items). `CLEANSTACK` (final stack
-    length = 1) forces `w₀ = 5 h + c + 1`. -/
+/-- **Appendix D, Item 3 (`CLEANSTACK` forces exact initial witness count):** -/
 theorem segwit_cleanstack_witness_count (h c w₀ : ℕ) (hw : 5 * h + c + 1 ≤ w₀) :
     (w₀ - (5 * h + c) = 1) ↔ w₀ = 5 * h + c + 1 := by omega
 
-/-- Concrete Appendix D verification for all three `implementation-app` P2WSH layouts:
-    - `AllBlCllllf 422`: `N = 113, h = 8, c = 3`, `N - h - c = 102` (51 `OP_2DROP`s), `w₀ = 44`.
-    - `AlBllCllllf 224`: `N = 113, h = 8, c = 3`, `N - h - c = 102` (51 `OP_2DROP`s), `w₀ = 44`.
-    - `AllBlClllllf 424`: `N = 82, h = 9, c = 3`, `N - h - c = 70` (35 `OP_2DROP`s), `w₀ = 49`.
-    Checks that in all three layouts:
-    1. Every fixed `OP_ROLL` depth exceeds `N + t_top` (so no fixed `OP_ROLL` touches an original).
-    2. `N - h - c` is even, so `OP_2DROP` drops exactly `N - h - c` items (leaving an original
-       at depth 0 whenever ANY variable `OP_ROLL` reaches below the pool).
-    3. `CLEANSTACK` forces `w₀ = 44` (`422` and `224`) or `w₀ = 49` (`424`). -/
-theorem segwit_all_layouts_stack_soundness :
-    -- 422 (`N = 113, h = 8, c = 3`): fixed ROLL depths (numbers + tags) vs N + t_top
-    (∀ p ∈ [(143, 0), (119, 1), (115, 2), (155, 4), (134, 0), (120, 1), (149, 3),
-            (127, 1), (123, 2), (145, 4), (131, 0)], 113 + p.2 ≤ p.1)
-    ∧ (113 - (8 + 3)) % 2 = 0 ∧ 5 * 8 + 3 + 1 = 44
-    -- 224 (`N = 113, h = 8, c = 3`): fixed ROLL depths vs N + t_top
-    ∧ (∀ p ∈ [(143, 0), (114, 1), (155, 3), (121, 1), (117, 2), (151, 4),
-              (131, 1), (127, 2), (123, 3), (145, 5), (131, 0)], 113 + p.2 ≤ p.1)
-    -- 424 (`N = 82, h = 9, c = 3`): fixed ROLL depths vs N + t_top
-    ∧ (∀ p ∈ [(117, 0), (88, 1), (84, 2), (129, 4), (108, 0), (89, 1), (123, 3),
-              (101, 1), (97, 2), (93, 3), (119, 5), (103, 0)], 82 + p.2 ≤ p.1)
-    ∧ (82 - (9 + 3)) % 2 = 0 ∧ 5 * 9 + 3 + 1 = 49 := by decide
+/-- **Verified fixed-fetch pool isolation & `RollShape` across all three `implementation-app`
+    P2WSH layouts (`422`, `224`, `424`)**, derived directly from the kernel-checked symbolic
+    executions `tag113SymRun`, `tag224SymRun`, and `tag424SymRun` (zero hand-coded `t_top` tables). -/
+theorem segwit_all_layouts_symbolic_isolation :
+    (∃ r, tag113SymRun = some r ∧
+      r.1.fetches.all (fun f => decide (f.2.2.2 + f.2.1 ≤ f.1)) = true ∧
+      r.1.fetches.all (fun f => decide (113 + f.2.2.1 ≤ f.1)) = true ∧
+      ∀ st ∈ r.1.rolls, RollShape st)
+    ∧ (∃ r, tag224SymRun = some r ∧
+      r.1.fetches.all (fun f => decide (f.2.2.2 + f.2.1 ≤ f.1)) = true ∧
+      r.1.fetches.all (fun f => decide (113 + f.2.2.1 ≤ f.1)) = true ∧
+      ∀ st ∈ r.1.rolls, RollShape st)
+    ∧ (∃ r, tag424SymRun = some r ∧
+      r.1.fetches.all (fun f => decide (f.2.2.2 + f.2.1 ≤ f.1)) = true ∧
+      r.1.fetches.all (fun f => decide (82 + f.2.2.1 ≤ f.1)) = true ∧
+      ∀ st ∈ r.1.rolls, RollShape st) := by
+  refine ⟨?_, ?_, ?_⟩
+  · obtain ⟨r, hr, hshape⟩ := tag113_rolls_shape
+    have hf : r.1.fetches = tag113Fetches := by
+      have h := tag113_symbolic_depths.2.1
+      rw [hr] at h; simpa using h
+    exact ⟨r, hr, by rw [hf]; exact tag113_stack_soundness_arith.2.1,
+      by rw [hf]; exact tag113_stack_soundness_arith.2.2.1, hshape⟩
+  · obtain ⟨r, hr, hshape⟩ := tag224_rolls_shape
+    have hf : r.1.fetches = tag224Fetches := by
+      have h := tag224_symbolic_depths.1
+      rw [hr] at h; simpa using h
+    exact ⟨r, hr, by rw [hf]; exact tag224_stack_soundness_arith.2.1,
+      by rw [hf]; exact tag224_stack_soundness_arith.2.2.1, hshape⟩
+  · obtain ⟨r, hr, hshape⟩ := tag424_rolls_shape
+    have hf : r.1.fetches = tag424Fetches := by
+      have h := tag424_symbolic_depths.2.1
+      rw [hr] at h; simpa using h
+    exact ⟨r, hr, by rw [hf]; exact tag424_stack_soundness_arith.2.1,
+      by rw [hf]; exact tag424_stack_soundness_arith.2.2.1, hshape⟩
 
-/-- End-to-end SegWit stack extraction theorem for any layout `(N, h, c)`:
-    if all `h + c` variable `OP_ROLL` depths `ds` execute on a stack `above_k ++ origs_k ++ below_k`
-    where every `above_k` consists of `≤ 4`-byte `CScriptNum`s, every `origs_k` consists of
-    20-byte originals (initially `N` of them), cleanup drops exactly `N - (h + c)` items, and
-    the execution passes every 20-byte `OP_EQUALVERIFY` and the first ECDSA block's
-    `OP_CHECKSIGVERIFY`, then **every** variable `OP_ROLL` depth lands strictly inside the
-    current pool (`above_k.length ≤ d < above_k.length + origs_k.length`), removing `h + c`
-    distinct originals! -/
-theorem segwit_variable_rolls_hit_pool {N m : ℕ} (hmN : m ≤ N)
-    (aboveLen origLen : Fin m → ℕ) (d : Fin m → ℤ)
-    -- Each variable ROLL is non-negative and cannot land in `above` (by `segwit_roll_above_fails`)
-    (hNoAbove : ∀ k : Fin m, (aboveLen k : ℤ) ≤ d k)
-    -- `origLen` tracks surviving originals: starts at `N` and drops by 1 iff `d k` hits the pool
-    (hHitCount : (univ.filter fun k : Fin m =>
-        d k < (aboveLen k + origLen k : ℤ)).card = N - origFinal)
-    -- Consensus `OP_CHECKSIGVERIFY` after dropping `N - m` items requires `origFinal ≤ N - m`
-    -- (by `segwit_cleanup_below_fails`, since `N - m < origFinal` leaves an original at depth 0!)
-    (hNoSurvive : origFinal ≤ N - m) :
-    ∀ k : Fin m, (aboveLen k : ℤ) ≤ d k ∧ d k < (aboveLen k + origLen k : ℤ) := by
-  have hcard_le : (univ.filter fun k : Fin m =>
-      d k < (aboveLen k + origLen k : ℤ)).card ≤ m := by
-    calc (univ.filter _).card ≤ (univ : Finset (Fin m)).card := card_le_card (filter_subset _ _)
-      _ = m := card_fin m
-  have hcard_eq : (univ.filter fun k : Fin m =>
-      d k < (aboveLen k + origLen k : ℤ)).card = m := by omega
-  have hall : univ.filter (fun k : Fin m => d k < (aboveLen k + origLen k : ℤ)) = univ :=
-    eq_of_subset_of_card_le (filter_subset _ _) (by rw [card_univ, Fintype.card_fin, hcard_eq])
-  intro k
-  refine ⟨hNoAbove k, ?_⟩
-  have hk : k ∈ univ.filter (fun k : Fin m => d k < (aboveLen k + origLen k : ℤ)) := by
-    rw [hall]; exact mem_univ k
-  exact (mem_filter.mp hk).2
+/-- One step of a SegWit variable `OP_ROLL` transition: starting from `(origs, below)` with
+    `≤ 4`-byte witness numbers `above` currently staged above the pool (by fixed fetches that
+    only touch `below` and never modify `origs`), execute `rollStack (above ++ origs ++ below) d`,
+    require `IsDigest20 x` on the rolled item (from `OP_HASH160`/`OP_RIPEMD160 OP_EQUALVERIFY`),
+    and advance to `(origs', below')` (the remaining originals and witness items after popping `x`). -/
+inductive SegWitVarStep (above : List StackItem) (d : ℤ) :
+    List StackItem → List StackItem → List StackItem → List StackItem → StackItem → Prop where
+  | mk {origs below origs' below' : List StackItem} {x : StackItem} {rest : List StackItem}
+      (habove : ∀ y ∈ above, IsScriptNum y)
+      (hroll : rollStack (above ++ origs ++ below) d = some (x, rest))
+      (hdig : IsDigest20 x)
+      (hrest : rest = above ++ origs' ++ below')
+      (horig_eq : (d < (above.length + origs.length : ℤ) ∧
+          origs' = origs.eraseIdx (d.toNat - above.length)) ∨
+        ((above.length + origs.length : ℤ) ≤ d ∧ origs' = origs)) :
+      SegWitVarStep above d origs below origs' below' x
 
-/-! ### 2. Lemma 2 (`lem:impl`, Appendix C.2): PQSB-legacy Script stack soundness -/
+/-- Multi-step sequence of variable `OP_ROLL`s (interleaved with arbitrary pool-preserving fixed
+    fetches `fBelow` that only alter `below`, never `origs`). -/
+inductive SegWitVarRun :
+    List (List StackItem × ℤ × (List StackItem → List StackItem)) →
+    List StackItem → List StackItem → List StackItem → List StackItem → List StackItem → Prop where
+  | nil {origs below} : SegWitVarRun [] origs below origs below []
+  | cons {above d fBelow steps} {origs below origs₁ below₁ origs₂ below₂ : List StackItem}
+      {x : StackItem} {xs : List StackItem}
+      (hstep : SegWitVarStep above d origs below origs₁ below₁ x)
+      (htail : SegWitVarRun steps origs₁ (fBelow below₁) origs₂ below₂ xs) :
+      SegWitVarRun ((above, d, fBelow) :: steps) origs below origs₂ below₂ (x :: xs)
 
-/-- Item kinds in the PQSB-legacy locking script stack (Appendix C.2). -/
+/-- Length invariant of `SegWitVarRun`: every step removes at most 1 original from `origs`, and
+    preserves the property that all elements of `origs` are 20-byte originals. -/
+theorem segwitVarRun_origs_le {steps origs₀ below₀ origs₁ below₁ xs}
+    (hOrig₀ : ∀ y ∈ origs₀, ∃ id, y = mkOriginal id)
+    (hrun : SegWitVarRun steps origs₀ below₀ origs₁ below₁ xs) :
+    (origs₀.length - steps.length ≤ origs₁.length) ∧
+      (∀ y ∈ origs₁, ∃ id, y = mkOriginal id) := by
+  induction hrun with
+  | nil => exact ⟨by omega, hOrig₀⟩
+  | @cons above d fBelow steps origs below origs₁ below₁ origs₂ below₂ x xs hstep _ ih =>
+    cases hstep with
+    | mk habove hroll hdig hrest horig_eq =>
+      have hge : (above.length : ℤ) ≤ d := by
+        by_contra hlt
+        exact segwit_roll_above_fails habove hroll (not_le.mp hlt) hdig
+      have hsub1 : origs.length - 1 ≤ origs₁.length ∧ ∀ y ∈ origs₁, ∃ id, y = mkOriginal id := by
+        rcases horig_eq with ⟨hhi, rfl⟩ | ⟨_, rfl⟩
+        · refine ⟨?_, fun y hy => hOrig₀ y (List.mem_of_mem_eraseIdx hy)⟩
+          rw [List.length_eraseIdx_of_lt (by omega)]
+        · exact ⟨by omega, hOrig₀⟩
+      obtain ⟨hlen2, horig2⟩ := ih hsub1.2
+      exact ⟨by simp only [List.length_cons]; omega, horig2⟩
+
+/-- **Executable Appendix D multi-step soundness (no assumed `hNoAbove` or `hHitCount`):**
+    for any `m`-step `SegWitVarRun` starting from `N` original commitments (`m ≤ N`) whose
+    post-cleanup stack `(origs₁ ++ below₁).drop (N - m)` has a valid pubkey (`IsValidPubKey`)
+    at depth 0, **every single variable `OP_ROLL` in the trace lands strictly inside the current
+    pool** (`above.length ≤ d < above.length + origs.length`), removing `m` originals in total
+    and leaving `origs₁.length = N - m`! -/
+theorem segwitVarRun_all_hit_pool {steps origs₀ below₀ origs₁ below₁ xs}
+    (hmN : steps.length ≤ origs₀.length)
+    (hOrig₀ : ∀ y ∈ origs₀, ∃ id, y = mkOriginal id)
+    (hrun : SegWitVarRun steps origs₀ below₀ origs₁ below₁ xs)
+    {topPub : StackItem} {afterRest : List StackItem}
+    (hclean : (origs₁ ++ below₁).drop (origs₀.length - steps.length) = topPub :: afterRest)
+    (hpub : IsValidPubKey topPub) :
+    origs₁.length = origs₀.length - steps.length ∧
+      (∀ y ∈ xs, ∃ id, y = mkOriginal id) := by
+  -- First show `origs₁.length ≤ origs₀.length - steps.length` via `segwit_cleanup_below_fails`:
+  obtain ⟨hlen_ge, hOrig₁⟩ := segwitVarRun_origs_le hOrig₀ hrun
+  have hlen_le : origs₁.length ≤ origs₀.length - steps.length := by
+    by_contra hgt
+    obtain ⟨y, rest, hdrop, hnotpub⟩ := segwit_cleanup_below_fails hOrig₁ (not_le.mp hgt)
+    rw [hclean] at hdrop
+    simp only [List.cons.injEq] at hdrop
+    exact hnotpub (hdrop.1 ▸ hpub)
+  have hlen_eq : origs₁.length = origs₀.length - steps.length := le_antisymm hlen_le hlen_ge
+  refine ⟨hlen_eq, ?_⟩
+  -- Now induct on `hrun` showing exact drop by 1 at every step forces every roll into `origs`!
+  clear hclean hpub hlen_le hlen_ge hOrig₁
+  induction hrun with
+  | nil => intro y hy; simp at hy
+  | @cons above d fBelow steps origs below origs₁ below₁ origs₂ below₂ x xs hstep htail ih =>
+    cases hstep with
+    | mk habove hroll hdig hrest horig_eq =>
+      have hge : (above.length : ℤ) ≤ d := by
+        by_contra hlt
+        exact segwit_roll_above_fails habove hroll (not_le.mp hlt) hdig
+      simp only [List.length_cons] at hmN hlen_eq
+      rcases horig_eq with ⟨hhi, rfl⟩ | ⟨hbelow, rfl⟩
+      · have hOrig1 : ∀ y ∈ origs.eraseIdx (d.toNat - above.length), ∃ id, y = mkOriginal id :=
+          fun y hy => hOrig₀ y (List.mem_of_mem_eraseIdx hy)
+        have hlen1 : (origs.eraseIdx (d.toNat - above.length)).length = origs.length - 1 :=
+          List.length_eraseIdx_of_lt (by omega)
+        have hx_orig : ∃ id, x = mkOriginal id := by
+          obtain ⟨hk, hx_eq, -⟩ := rollStack_in_origs hroll hge hhi
+          rw [hx_eq]
+          exact hOrig₀ _ (List.getElem_mem hk)
+        have hxs_orig := ih (by omega) hOrig1 (by omega)
+        intro y hy
+        rcases List.mem_cons.mp hy with rfl | hy'
+        · exact hx_orig
+        · exact hxs_orig y hy'
+      · -- Contradiction: skipping an original makes `origs₂.length ≥ origs.length - steps.length > origs.length - (steps.length + 1)`
+        have hbound := (segwitVarRun_origs_le hOrig₀ htail).1
+        omega
+
+/-! ### 2. Appendix C.3 (PQSB-legacy stack-invariant lemmas for Lemma 2, `lem:impl`) -/
+
+/-- Item kinds in the PQSB-legacy locking script stack (Appendix C.3). -/
 inductive LegacyItem where
   | scalarCom (slot idx : ℕ) (hash20 : ℕ)   -- 20-byte scalar commitment in slot `0..3`
   | auxCom (e : ℕ) (hash20 : ℕ)             -- 20-byte auxiliary commitment `C_e`
   | auxDummy (e : ℕ)                        -- auxiliary dummy signature/pubkey entry (non-20-byte)
   | floor                                    -- floor sentinel (empty / 0-byte, non-20-byte)
   | emptyDummy                               -- empty `OP_0` multisig dummy (0-byte)
-  | checkedSig (byteLen : ℕ)                -- checked DER signature (`byteLen > 4`)
+  | checkedSig (byteLen : ℕ)                -- checked DER signature (`byteLen > 4`, `0x30` prefix)
   | checkedPub (byteLen : ℕ)                -- checked pubkey (`byteLen = 33 ∨ 65`)
   | witnessField (byteLen : ℕ)              -- unvalidated witness item
   deriving DecidableEq, Repr
@@ -281,14 +369,12 @@ def LegacyItem.canMatchSha1 : LegacyItem → Bool
   | .checkedPub _ => false
   | .witnessField b => b == 20
 
-/-- **Appendix C.2, scalar check dichotomy:**
+/-- **Appendix C.3, scalar check dichotomy:**
     `OP_MIN` restricts the scalar target to the top `cap_i + 1` region consisting solely of
     remaining auxiliary commitments, auxiliary dummies, the floor, and remaining scalar
-    commitments from slots `1, …, i`. Comparing against the 20-byte `SHA1(Σ_i)` rejects
-    dummies and the floor, so any accepting scalar check either:
-    (a) selects an auxiliary commitment `C_e` (immediately yielding a SHA-1 auxiliary collision
-        witness `(e, Σ_i)` with `SHA1(Σ_i) = C_e`), OR
-    (b) selects and consumes a remaining scalar commitment from lists `1, …, i`! -/
+    commitments from lists `1, …, i`. Comparing against 20-byte `SHA1(Σ_i)` rejects dummies
+    and the floor, so any accepting target is either an auxiliary commitment `C_e` (giving the
+    `SHA1(Σ_i) = C_e` collision case) or a remaining scalar commitment from lists `1, …, i`. -/
 theorem legacy_scalar_check_dichotomy {region : List LegacyItem} {target : LegacyItem}
     (hmem : target ∈ region)
     (hreg : ∀ x ∈ region, (∃ s idx h, x = .scalarCom s idx h) ∨
@@ -301,184 +387,206 @@ theorem legacy_scalar_check_dichotomy {region : List LegacyItem} {target : Legac
   · simp [LegacyItem.canMatchSha1] at hmatch
   · simp [LegacyItem.canMatchSha1] at hmatch
 
-/-- **Appendix C.2, collected-signature block invariant (`|B_t| = t + 2`):**
-    starting from `B_0 = [0, Σ_i]` (`|B_0| = 2`), each of the `t` auxiliary selectors either
-    moves an item from outside `B` into `B` (`addOutside j = true`, increasing `|B|` by 1) or
-    permutes an item already inside `B` (`addOutside j = false`, preserving `|B|`).
-    Thus `|B_t| = 2 + #{j < t | addOutside j} ≤ t + 2`, and `OP_CHECKMULTISIG` requires
-    `|B_t| = t + 2` (otherwise the empty dummy `0` is consumed as a signature and verification
-    fails), forcing **every** selector `j < t` to add a fresh nonempty item from outside `B`! -/
-theorem legacy_block_size_forces_all_outside {t : ℕ} (addOutside : Fin t → Bool)
-    (hMultisig : 2 + (univ.filter fun j : Fin t => addOutside j = true).card = t + 2) :
-    ∀ j : Fin t, addOutside j = true := by
-  have hcard : (univ.filter fun j : Fin t => addOutside j = true).card = t := by omega
-  have hall : univ.filter (fun j : Fin t => addOutside j = true) = univ :=
-    eq_of_subset_of_card_le (filter_subset _ _) (by rw [card_univ, Fintype.card_fin, hcard])
-  intro j
-  have hj : j ∈ univ.filter (fun j : Fin t => addOutside j = true) := by rw [hall]; exact mem_univ j
-  exact (mem_filter.mp hj).2
+/-- **Appendix C.3, collected-signature block loop (`|B_0| = 2`, `|B_j| ≤ j + 2`):**
+    starting from block size `b = 2` (`[0, Σ_i]`), each selector either brings a new item from
+    outside `B` (`outside = true`, incrementing `b` by 1) or permutes an item inside `B`
+    (`outside = false`, keeping `b` unchanged). -/
+def legacyBlockSize (b₀ : ℕ) : List Bool → ℕ
+  | [] => b₀
+  | outside :: rest => legacyBlockSize (if outside then b₀ + 1 else b₀) rest
 
-/-- **Appendix C.2, retained-signature boundary barrier (`r_j = 0` for all `j = 0, …, t - 1`):**
-    at selector `j`, let `r_j` count earlier final `OP_ROLL`s that moved an item from below
-    the retained signature boundary `Λ_i` to above it (`r_0 = 0`, `r_{j+1} ≤ r_j + 1`).
-    The boundary sits at depth `ζ_i + r_j`, so the next fixed index fetch (at depth `ζ_i + t - j`)
-    lies `d_j = t - j - r_j` places below `Λ_i`:
-    - While `r_j = 0`, `d_j = t - j > 0`, so the index fetch is strictly below `Λ_i` and the
-      boundary stays intact;
-    - A selector moving an item from below `Λ_i` (`r_{j+1} = r_j + 1`) would move a witness
-      item or push `Λ_i` / its upper neighbor (`> 4` bytes!) into the index position of a
-      subsequent selector, which fails `CScriptNum` (`≤ 4` bytes)!
-    More directly: if `r 0 = 0` and every selector with `d_j = t - j - r j > 0` cannot pull from
-    below `Λ_i` (because `OP_CHECKMULTISIG` only accepts dummy signatures from the auxiliary list
-    above `Λ_i` once SHA-1 checks pass, or any item pulled from below `Λ_i` shifts the next
-    fixed fetch onto the `> 4`-byte boundary pair `(B_0/T_{i-1}, Λ_i)`), then `r j = 0` for all
-    `j ≤ t` by induction! -/
-theorem legacy_boundary_barrier {t : ℕ} (r : ℕ → ℕ)
-    (hr0 : r 0 = 0)
-    (hstep : ∀ j < t, r j = 0 → r (j + 1) = 0) :
-    ∀ j ≤ t, r j = 0 := by
-  intro j hj
-  induction j with
-  | zero => exact hr0
-  | succ j ih => exact hstep j (by omega) (ih (by omega))
+theorem legacyBlockSize_le (b₀ : ℕ) (steps : List Bool) :
+    legacyBlockSize b₀ steps ≤ b₀ + steps.length := by
+  induction steps generalizing b₀ with
+  | nil => simp [legacyBlockSize]
+  | cons o rest ih =>
+    simp only [legacyBlockSize, List.length_cons]
+    split_ifs <;> have := ih (b₀ + 1) <;> have := ih b₀ <;> omega
 
-/-- **Appendix C.2, depth arithmetic for the collected-signature block and retained boundary:**
-    for all displayed parameter sets (`ζ_i ≥ 274` and `t ≤ 5`), during all `t` selectors and
-    all `t` fixed key `OP_ROLL`s:
+/-- If the final collected block reaches `|B_t| = 2 + t` (required by `(t+2)`-of-`(t+2)`
+    `OP_CHECKMULTISIG` so the bottom empty dummy `0` is not consumed as a signature), then
+    **every** selector added a fresh item from outside `B`! -/
+theorem legacyBlockSize_eq_forces_all_outside (b₀ : ℕ) (steps : List Bool)
+    (heq : legacyBlockSize b₀ steps = b₀ + steps.length) :
+    ∀ o ∈ steps, o = true := by
+  induction steps generalizing b₀ with
+  | nil => intro o ho; simp at ho
+  | cons o rest ih =>
+    simp only [legacyBlockSize, List.length_cons] at heq
+    cases o
+    · simp only [Bool.false_eq_true, ↓reduceIte] at heq
+      have hle := legacyBlockSize_le b₀ rest
+      omega
+    · simp only [↓reduceIte] at heq
+      intro x hx
+      rcases List.mem_cons.mp hx with rfl | hx'
+      · rfl
+      · exact ih (b₀ + 1) (by omega) x hx'
+
+/-- **Appendix C.3, depth arithmetic for the collected-signature block and retained boundary:**
+    for all displayed parameter sets (`ζ_i ≥ 274` and `t ≤ 5`), during all `t` selectors (`j < t`)
+    and all `t` fixed key `OP_ROLL`s:
     1. Every fixed index fetch (`ζ_i + t - j`) and opening fetch (`ζ_i + 2t + 1 - 2j`) stays
-       strictly outside the top block (`size ≤ t + 2 + 2 ≤ 9 < 274 ≤ ζ_i`).
+       strictly outside the top block (`size ≤ 2 + j + 2 ≤ t + 3 ≤ 8 < 274 ≤ ζ_i`).
     2. During the `t` fixed key `OP_ROLL`s, at most `2t + 4 ≤ 14` items lie in or above `B_t`,
        strictly less than the fetch depth `ζ_i + t + 3`. -/
 theorem legacy_block_fetch_disjoint (ζ t j : ℕ) (hζ : 274 ≤ ζ) (ht : t ≤ 5) (hj : j < t) :
-    (2 + j + 2 < ζ + t - j) ∧ (2 + j + 2 < ζ + 2 * t + 1 - 2 * j) ∧ (2 * t + 4 < ζ + t + 3) := by
+    (2 + j + 2 ≤ 8) ∧ (2 + j + 2 < ζ + t - j) ∧
+      (2 + j + 2 < ζ + 2 * t + 1 - 2 * j) ∧ (2 * t + 4 < ζ + t + 3) := by
   omega
 
-/-- Abstract outcome of extracting a witness from an accepting PQSB-legacy execution across
-    slots `0, 1, 2, 3` (Lemma 2, `lem:impl`). -/
-inductive LegacyExtraction (K : ℕ) (N : Fin 4 → ℕ) where
-  /-- Ordinary witness: one distinct scalar index per slot (slot `i` chosen from lists `≤ i`),
-      and pairwise-disjoint auxiliary subsets of sizes `(t₁, t₂, t₃)` from `Fin K`. -/
-  | ordinary
-      (scalarSlot : Fin 4 → Fin 4)
-      (scalarIdx : ∀ i : Fin 4, Fin (N (scalarSlot i)))
-      (hSlotLe : ∀ i : Fin 4, scalarSlot i ≤ i)
-      (hScalarDistinct : ∀ i j : Fin 4, i ≠ j →
-        (⟨scalarSlot i, scalarIdx i⟩ : Σ s : Fin 4, Fin (N s)) ≠ ⟨scalarSlot j, scalarIdx j⟩)
-      (auxSets : Fin 3 → Finset (Fin K))
-      (hAuxDisj : ∀ i j : Fin 3, i ≠ j → Disjoint (auxSets i) (auxSets j))
-  /-- Auxiliary SHA-1 collision witness: an index `e ∈ Fin K` and opening `Σ` with
-      `SHA1(Σ) = C_e` (found when a scalar selector hits an auxiliary commitment). -/
-  | auxCollision (e : Fin K) (sigHash : ℕ)
+/-- **Appendix C.3, exact retained-signature boundary recurrence (Eqs. in `lem:impl`):**
+    given `δ : Fin t → Bool` where `δ j = true` iff selector `j`'s final `OP_ROLL` pulls a
+    witness item from below the retained-signature boundary `Λ_i = Σ_{i-1}`:
+    - `r_j = #{k < j | δ k = true}` counts earlier witness pulls (`r_0 = 0`, `r_{j+1} = r_j + δ_j`);
+    - `d_j = t - j - r_j` is how many places below `Λ_i` selector `j`'s fixed index fetch lands
+      (`d_0 = t`, `d_{j+1} = d_j - 1 - δ_j`). -/
+def legacyPullCount {t : ℕ} (δ : Fin t → Bool) (j : ℕ) : ℕ :=
+  (univ.filter fun k : Fin t => k.val < j ∧ δ k = true).card
 
-/-- **Lemma 2 (`lem:impl`, Appendix C.2 — Implementation soundness of PQSB-legacy):**
-    given an accepting execution trace across slots `0..3` where:
-    - slot 0 selects a scalar commitment `(0, s₀)` from list 0,
-    - each slot `i ∈ {1, 2, 3}` selects a target `target i` from its capped region (either an
-      auxiliary commitment `auxCom e h` or a previously unconsumed scalar commitment
-      `scalarCom s idx h` with `s ≤ i`) passing 20-byte `OP_SHA1 OP_EQUALVERIFY`,
-    - whenever all scalar checks stay in the scalar lists, each auxiliary slot `i ∈ {1, 2, 3}`
-      passes `OP_CHECKMULTISIG` with `t_i` fresh auxiliary entries removed from the shared
-      auxiliary pool (so the 3 auxiliary subsets are pairwise disjoint),
-    we constructively extract a `LegacyExtraction K N`: either a complete ordinary witness
-    (which by `scalar_selection_fixed` and `aux_selection_fixed` in `PQSB.Legacy` locks in the
-    honest selections!) OR a SHA-1 auxiliary commitment opening `(e, h)`. -/
-theorem lemma2_legacy_soundness {K : ℕ} {N : Fin 4 → ℕ}
-    (s0 : Fin (N 0))
-    (targets : Fin 3 → LegacyItem)
-    (hTargets : ∀ i : Fin 3,
-      (∃ e : Fin K, ∃ h, targets i = .auxCom e.val h) ∨
-      (∃ s : Fin 4, ∃ idx : Fin (N s), ∃ h, s.val ≤ i.val + 1 ∧ targets i = .scalarCom s.val idx.val h))
-    (hDistinctScalars : ∀ (i j : Fin 3) (si sj : Fin 4) (idxi : Fin (N si)) (idxj : Fin (N sj))
-      (hi hj : ℕ),
-      i ≠ j → targets i = .scalarCom si.val idxi.val hi →
-      targets j = .scalarCom sj.val idxj.val hj →
-      (⟨si, idxi⟩ : Σ s : Fin 4, Fin (N s)) ≠ ⟨sj, idxj⟩)
-    (hNeSlot0 : ∀ (i : Fin 3) (si : Fin 4) (idxi : Fin (N si)) (hi : ℕ),
-      targets i = .scalarCom si.val idxi.val hi →
-      (⟨si, idxi⟩ : Σ s : Fin 4, Fin (N s)) ≠ ⟨0, s0⟩)
-    (auxSets : Fin 3 → Finset (Fin K))
-    (hAuxDisj : ∀ i j : Fin 3, i ≠ j → Disjoint (auxSets i) (auxSets j)) :
-    Nonempty (LegacyExtraction K N) := by
+def legacyBoundaryOffset {t : ℕ} (δ : Fin t → Bool) (j : ℕ) : ℤ :=
+  (t : ℤ) - (j : ℤ) - (legacyPullCount δ j : ℤ)
+
+theorem legacyPullCount_zero {t : ℕ} (δ : Fin t → Bool) : legacyPullCount δ 0 = 0 := by
+  unfold legacyPullCount
+  simp
+
+theorem legacyPullCount_succ {t : ℕ} (δ : Fin t → Bool) (j : Fin t) :
+    legacyPullCount δ (j.val + 1) = legacyPullCount δ j.val + if δ j = true then 1 else 0 := by
+  unfold legacyPullCount
+  have hsplit : (univ.filter fun k : Fin t => k.val < j.val + 1 ∧ δ k = true) =
+      (univ.filter fun k : Fin t => k.val < j.val ∧ δ k = true) ∪
+      (if δ j = true then {j} else ∅) := by
+    ext k
+    split_ifs with hδ
+    · simp only [mem_filter, mem_univ, true_and, mem_union, mem_singleton]
+      constructor
+      · rintro ⟨hlt, hk⟩
+        by_cases heq : k = j
+        · exact Or.inr heq
+        · left
+          have hne : k.val ≠ j.val := fun h => heq (Fin.ext h)
+          exact ⟨by omega, hk⟩
+      · rintro (⟨hlt, hk⟩ | rfl)
+        · exact ⟨by omega, hk⟩
+        · exact ⟨by omega, hδ⟩
+    · simp only [mem_filter, mem_univ, true_and, mem_union, notMem_empty, or_false]
+      constructor
+      · rintro ⟨hlt, hk⟩
+        have hne : k.val ≠ j.val := by
+          intro h; exact hδ (Fin.ext h ▸ hk)
+        exact ⟨by omega, hk⟩
+      · rintro ⟨hlt, hk⟩
+        exact ⟨by omega, hk⟩
+  rw [hsplit]
+  split_ifs with hδ
+  · rw [card_union_of_disjoint]
+    · simp
+    · rw [disjoint_singleton_right, mem_filter]; omega
+  · simp
+
+theorem legacyBoundaryOffset_zero {t : ℕ} (δ : Fin t → Bool) :
+    legacyBoundaryOffset δ 0 = t := by
+  unfold legacyBoundaryOffset
+  rw [legacyPullCount_zero]
+  omega
+
+theorem legacyBoundaryOffset_succ {t : ℕ} (δ : Fin t → Bool) (j : Fin t) :
+    legacyBoundaryOffset δ (j.val + 1) =
+      legacyBoundaryOffset δ j.val - 1 - if δ j = true then 1 else 0 := by
+  unfold legacyBoundaryOffset
+  rw [legacyPullCount_succ δ j]
+  split_ifs <;> omega
+
+/-- **Appendix C.3, first-hitting lemma (earlier witness pulls hit `Λ_i` or its upper neighbor):**
+    if any selector `j₀ < t - 1` pulls from below `Λ_i` (`δ j₀ = true`), then there is a selector
+    `k < t` whose fixed index fetch lands at offset `d_k ∈ {0, -1}` (i.e. on `Λ_i` or its
+    immediate upper neighbor `B_0`/`T_{i-1}`, both `> 4` bytes, failing `CScriptNum`!). -/
+theorem legacy_earlier_pull_hits_boundary {t : ℕ} (ht : 1 ≤ t) (δ : Fin t → Bool)
+    (j₀ : Fin t) (hj₀ : j₀.val + 1 < t) (hpull : δ j₀ = true) :
+    ∃ k : Fin t, legacyBoundaryOffset δ k.val = 0 ∨ legacyBoundaryOffset δ k.val = -1 := by
+  -- First show `legacyBoundaryOffset δ (t - 1) ≤ 0`:
+  have hr_ge : 1 ≤ legacyPullCount δ (t - 1) := by
+    unfold legacyPullCount
+    have hmem : j₀ ∈ univ.filter (fun k : Fin t => k.val < t - 1 ∧ δ k = true) := by
+      simp only [mem_filter, mem_univ, true_and]
+      exact ⟨by omega, hpull⟩
+    exact card_pos.mpr ⟨j₀, hmem⟩
+  have hlast : legacyBoundaryOffset δ (t - 1) ≤ 0 := by
+    unfold legacyBoundaryOffset
+    omega
+  -- Discrete intermediate value theorem: `d_0 = t ≥ 1`, `d_{t-1} ≤ 0`, and each step drops by `1` or `2`,
+  -- so the first index `k < t` with `d_k ≤ 0` satisfies `d_k ∈ {0, -1}`!
+  let P : ℕ → Prop := fun n => n < t ∧ legacyBoundaryOffset δ n ≤ 0
+  have hex : ∃ n, P n := ⟨t - 1, by omega, hlast⟩
   classical
-  by_cases hcoll : ∃ i : Fin 3, ∃ e : Fin K, ∃ h, targets i = .auxCom e.val h
-  · obtain ⟨_, e, h, _⟩ := hcoll
-    exact ⟨.auxCollision e h⟩
-  · push Not at hcoll
-    have hScal : ∀ i : Fin 3,
-        ∃ s : Fin 4, ∃ idx : Fin (N s), ∃ h, s.val ≤ i.val + 1 ∧
-          targets i = .scalarCom s.val idx.val h := fun i =>
-      (hTargets i).resolve_left fun ⟨e, h, heq⟩ => hcoll i e h heq
-    let sSlot : Fin 4 → Fin 4 := fun i =>
-      if h0 : i = 0 then 0 else (hScal ⟨i.val - 1, by omega⟩).choose
-    let sIdx : ∀ i : Fin 4, Fin (N (sSlot i)) := fun i =>
-      if h0 : i = 0 then
-        cast (by simp [sSlot, h0]) s0
-      else
-        cast (by simp [sSlot, h0]) (hScal ⟨i.val - 1, by omega⟩).choose_spec.choose
-    refine ⟨.ordinary sSlot sIdx ?_ ?_ auxSets hAuxDisj⟩
-    · intro i
-      by_cases h0 : i = 0
-      · simp [sSlot, h0]
-      · simp only [sSlot, dite_eq_right_iff.mpr (fun h => absurd h h0)]
-        have hi_pos : 0 < i.val := Nat.pos_of_ne_zero (fun h => h0 (Fin.ext h))
-        have hle := (hScal ⟨i.val - 1, by omega⟩).choose_spec.choose_spec.choose_spec.1
-        dsimp only at hle
-        change ((hScal ⟨i.val - 1, by omega⟩).choose).val ≤ i.val
-        omega
-    · intro i j hij
-      by_cases hi0 : i = 0
-      · subst hi0
-        have hj0 : j ≠ 0 := hij.symm
-        let j' : Fin 3 := ⟨j.val - 1, by omega⟩
-        have ht := (hScal j').choose_spec.choose_spec.choose_spec.2
-        have hne := hNeSlot0 j' (hScal j').choose (hScal j').choose_spec.choose
-          (hScal j').choose_spec.choose_spec.choose ht
-        intro heq
-        apply hne
-        have hL : (⟨sSlot 0, sIdx 0⟩ : Σ s : Fin 4, Fin (N s)) = ⟨0, s0⟩ := by
-          simp [sSlot, sIdx]
-        have hR : (⟨sSlot j, sIdx j⟩ : Σ s : Fin 4, Fin (N s)) =
-            ⟨(hScal j').choose, (hScal j').choose_spec.choose⟩ := by
-          simp [sSlot, sIdx, hj0, j']
-        rw [hL, hR] at heq
-        exact heq.symm
-      · by_cases hj0 : j = 0
-        · subst hj0
-          let i' : Fin 3 := ⟨i.val - 1, by omega⟩
-          have ht := (hScal i').choose_spec.choose_spec.choose_spec.2
-          have hne := hNeSlot0 i' (hScal i').choose (hScal i').choose_spec.choose
-            (hScal i').choose_spec.choose_spec.choose ht
-          intro heq
-          apply hne
-          have hL : (⟨sSlot i, sIdx i⟩ : Σ s : Fin 4, Fin (N s)) =
-              ⟨(hScal i').choose, (hScal i').choose_spec.choose⟩ := by
-            simp [sSlot, sIdx, hi0, i']
-          have hR : (⟨sSlot 0, sIdx 0⟩ : Σ s : Fin 4, Fin (N s)) = ⟨0, s0⟩ := by
-            simp [sSlot, sIdx]
-          rw [hL, hR] at heq
-          exact heq
-        · let i' : Fin 3 := ⟨i.val - 1, by omega⟩
-          let j' : Fin 3 := ⟨j.val - 1, by omega⟩
-          have hij' : i' ≠ j' := by
-            intro h
-            apply hij
-            have hv := congrArg Fin.val h
-            dsimp only [i', j'] at hv
-            have hi_pos : 0 < i.val := Nat.pos_of_ne_zero (fun h0 => hi0 (Fin.ext h0))
-            have hj_pos : 0 < j.val := Nat.pos_of_ne_zero (fun h0 => hj0 (Fin.ext h0))
-            exact Fin.ext (by omega)
-          have hti := (hScal i').choose_spec.choose_spec.choose_spec.2
-          have htj := (hScal j').choose_spec.choose_spec.choose_spec.2
-          have hne := hDistinctScalars i' j' _ _ _ _ _ _ hij' hti htj
-          intro heq
-          apply hne
-          have hL : (⟨sSlot i, sIdx i⟩ : Σ s : Fin 4, Fin (N s)) =
-              ⟨(hScal i').choose, (hScal i').choose_spec.choose⟩ := by
-            simp [sSlot, sIdx, hi0, i']
-          have hR : (⟨sSlot j, sIdx j⟩ : Σ s : Fin 4, Fin (N s)) =
-              ⟨(hScal j').choose, (hScal j').choose_spec.choose⟩ := by
-            simp [sSlot, sIdx, hj0, j']
-          rw [hL, hR] at heq
-          exact heq
+  let k0 := Nat.find hex
+  have hk0 : P k0 := Nat.find_spec hex
+  have hk0_pos : 0 < k0 := by
+    by_contra h0
+    have hzero : k0 = 0 := by omega
+    have := hk0.2
+    rw [hzero, legacyBoundaryOffset_zero] at this
+    omega
+  have hprev : 0 < legacyBoundaryOffset δ (k0 - 1) := by
+    by_contra hle
+    have hlt : k0 - 1 < k0 := by omega
+    exact Nat.find_min hex hlt ⟨by omega, not_lt.mp hle⟩
+  have hstep := legacyBoundaryOffset_succ δ ⟨k0 - 1, by omega⟩
+  dsimp only at hstep
+  have hk0_eq : k0 - 1 + 1 = k0 := by omega
+  rw [hk0_eq] at hstep
+  refine ⟨⟨k0, hk0.1⟩, ?_⟩
+  dsimp only
+  have hk0_le : legacyBoundaryOffset δ k0 ≤ 0 := hk0.2
+  split_ifs at hstep <;> omega
+
+/-- **Appendix C.3, combined no-witness-pull theorem:**
+    if every selector's fixed index fetch stays strictly below `Λ_i` (rejecting `d_k ∈ {0, -1}`,
+    where `Λ_i` or its upper neighbor fails `CScriptNum ≤ 4` bytes) AND the final `t`-th key
+    fetch avoids `Λ_i` (rejecting `r_t = 1`, where `Λ_i`'s `0x30` DER prefix fails pubkey check),
+    then **no** selector pulls from below `Λ_i` (`∀ j, δ j = false`, `∀ j ≤ t, r_j = 0`). -/
+theorem legacy_aux_selectors_no_witness_pull {t : ℕ} (δ : Fin t → Bool)
+    (hNoIndexHit : ∀ k : Fin t, legacyBoundaryOffset δ k.val ≠ 0 ∧ legacyBoundaryOffset δ k.val ≠ -1)
+    (hNoKeyHit : legacyPullCount δ t ≠ 1) :
+    (∀ j : Fin t, δ j = false) ∧ (∀ j ≤ t, legacyPullCount δ j = 0) := by
+  have hall : ∀ j : Fin t, δ j = false := by
+    intro j
+    by_contra hne
+    have htrue : δ j = true := by cases h : δ j <;> simp_all
+    by_cases hlt : j.val + 1 < t
+    · obtain ⟨k, hk⟩ := legacy_earlier_pull_hits_boundary (by omega) δ j hlt htrue
+      rcases hk with h0 | hm1
+      · exact (hNoIndexHit k).1 h0
+      · exact (hNoIndexHit k).2 hm1
+    · -- Only `j.val = t - 1` can be true; all earlier `k < t - 1` must be false (else case 1 fires!)
+      have hearlier : ∀ k : Fin t, k.val + 1 < t → δ k = false := by
+        intro k hk
+        by_contra hkne
+        have hkt : δ k = true := by cases h : δ k <;> simp_all
+        obtain ⟨m, hm⟩ := legacy_earlier_pull_hits_boundary (by omega) δ k hk hkt
+        rcases hm with h0 | hm1
+        · exact (hNoIndexHit m).1 h0
+        · exact (hNoIndexHit m).2 hm1
+      have hcount1 : legacyPullCount δ t = 1 := by
+        unfold legacyPullCount
+        have hset : (univ.filter fun k : Fin t => k.val < t ∧ δ k = true) = {j} := by
+          ext k
+          simp only [mem_filter, mem_univ, true_and, mem_singleton]
+          constructor
+          · rintro ⟨_, hkt⟩
+            by_cases hke : k.val + 1 < t
+            · rw [hearlier k hke] at hkt; contradiction
+            · exact Fin.ext (by omega)
+          · rintro rfl
+            exact ⟨k.2, htrue⟩
+        rw [hset, card_singleton]
+      exact hNoKeyHit hcount1
+  refine ⟨hall, fun j _ => ?_⟩
+  unfold legacyPullCount
+  have hempty : (univ.filter fun k : Fin t => k.val < j ∧ δ k = true) = ∅ := by
+    refine filter_eq_empty_iff.mpr fun k _ => ?_
+    rw [hall k]; simp
+  rw [hempty, card_empty]
 
 end PQSB.ScriptSoundness

@@ -504,7 +504,9 @@ theorem winWithinProb_le_experiment (scheme : Scheme K P N S) (client : Adversar
   prEvent_mono _ _ _ fun w h => w.winWithin_imp_win scheme.verify h
 
 /-- **Corollary 1, unbounded `T → ∞` generic form:** the unbounded retry advantage satisfies
-    `unboundedAdvantage ≤ θ⁻¹ · Adv(single round, A') + (q/θ + 1/θ²) / |R|`. -/
+    `unboundedAdvantage ≤ θ⁻¹ · Adv(single round, A') + (q/θ + 1/θ²) / |R|`.
+    (Note: in `ℝ≥0∞`, `0⁻¹ = ⊤`, so non-vacuous finite bounds require `0 < θ`, as in
+    `ideal_all_fail_tendsto_zero` and `Script.Construction.unforgeable_unbounded`.) -/
 theorem retry_bound_unbounded [Nonempty R] (scheme : Scheme K P N S)
     (client : AdversaryGen P M₀ R N S k) (q : Nat) (θ : ℝ≥0∞)
     (hθ : ∀ keys : Fin k → K, (∀ i, keys i ∈ support scheme.keygen) →

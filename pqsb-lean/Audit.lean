@@ -46,6 +46,9 @@ import PQSB
 #print axioms PQSB.tag224_forgery_95
 #print axioms PQSB.tag224_resources
 #print axioms PQSB.tag224_vectors
+#print axioms PQSB.tag224_symbolic_depths
+#print axioms PQSB.tag224_rolls_shape
+#print axioms PQSB.tag224_stack_soundness_arith
 #print axioms PQSB.tag424PoolRun_perm
 #print axioms PQSB.tag424PoolRun_of_depth
 #print axioms PQSB.tag424PoolRunDepth_of_tag424PoolRun
@@ -59,6 +62,9 @@ import PQSB
 #print axioms PQSB.tag424_resources
 #print axioms PQSB.tag424_max_commitments
 #print axioms PQSB.tag424_vectors
+#print axioms PQSB.tag424_symbolic_depths
+#print axioms PQSB.tag424_rolls_shape
+#print axioms PQSB.tag424_stack_soundness_arith
 
 -- Gap 6a: Remaining paper bounds (Prop 3 product, SHA-256 mod-q bias, bucketed min-entropy,
 -- reused subset hashes, correlated (4,4,4) Gamma, zero-key redraw corrections)
@@ -67,7 +73,9 @@ import PQSB
 #print axioms PQSB.sha256ModQ_pair_factor_le_four
 #print axioms PQSB.sha256ModQ_tv_le
 #print axioms PQSB.sha256ModQ_tv_secp
+#print axioms PQSB.sha256ModQProb_decomp
 #print axioms PQSB.sha256ModQ_diff_perturbation
+#print axioms PQSB.sha256ModQ_diff_conv_bounds
 #print axioms PQSB.sha256ModQ_eps_le_p54
 #print axioms PQSB.bucketed_scalars_separated
 #print axioms PQSB.bucketed_windows_disjoint
@@ -75,7 +83,9 @@ import PQSB
 #print axioms PQSB.two_window_overlap_count
 #print axioms PQSB.slot_expected_trials_antitone
 #print axioms PQSB.cond_prob_interval
+#print axioms PQSB.geometric_first_moment_tsum
 #print axioms PQSB.geometric_second_factorial_moment_algebra
+#print axioms PQSB.geometric_second_factorial_moment_tsum
 #print axioms PQSB.reuseDelta_secp_bounds
 #print axioms PQSB.correlated_gamma_density_ratio
 #print axioms PQSB.correlated_gamma_124
@@ -83,10 +93,13 @@ import PQSB
 #print axioms PQSB.psiPlus_ratio_124
 #print axioms PQSB.segwit_zero_key_factor
 #print axioms PQSB.segwit_zero_key_factor_real
-#print axioms PQSB.legacy_zero_key_error_124_132
+#print axioms PQSB.segwit_zero_key_bounds_real
+#print axioms PQSB.legacy_zero_key_error_124_132_140
 #print axioms PQSB.legacy_zero_key_bound_real
+#print axioms PQSB.legacy_zero_key_124_unconditional
+#print axioms PQSB.legacy_zero_key_132_unconditional
 
--- Gap 6b: SegWit byte-length stack soundness & Lemma 2 (PQSB-legacy stack soundness)
+-- Gap 6b: SegWit byte-length stack soundness & Appendix C.3 stack invariants for Lemma 2
 #print axioms PQSB.ScriptSoundness.eqVerify_digest20_rejects_scriptNum
 #print axioms PQSB.ScriptSoundness.checksig_rejects_original
 #print axioms PQSB.ScriptSoundness.segwit_roll_above_fails
@@ -94,10 +107,10 @@ import PQSB
 #print axioms PQSB.ScriptSoundness.segwit_cleanup_below_fails
 #print axioms PQSB.ScriptSoundness.segwit_fixed_roll_misses_originals
 #print axioms PQSB.ScriptSoundness.segwit_cleanstack_witness_count
-#print axioms PQSB.ScriptSoundness.segwit_all_layouts_stack_soundness
-#print axioms PQSB.ScriptSoundness.segwit_variable_rolls_hit_pool
+#print axioms PQSB.ScriptSoundness.segwit_all_layouts_symbolic_isolation
+#print axioms PQSB.ScriptSoundness.segwitVarRun_all_hit_pool
 #print axioms PQSB.ScriptSoundness.legacy_scalar_check_dichotomy
-#print axioms PQSB.ScriptSoundness.legacy_block_size_forces_all_outside
-#print axioms PQSB.ScriptSoundness.legacy_boundary_barrier
+#print axioms PQSB.ScriptSoundness.legacyBlockSize_eq_forces_all_outside
 #print axioms PQSB.ScriptSoundness.legacy_block_fetch_disjoint
-#print axioms PQSB.ScriptSoundness.lemma2_legacy_soundness
+#print axioms PQSB.ScriptSoundness.legacy_earlier_pull_hits_boundary
+#print axioms PQSB.ScriptSoundness.legacy_aux_selectors_no_witness_pull

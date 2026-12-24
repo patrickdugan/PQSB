@@ -10,12 +10,11 @@ introspection signature of Construction 1. The companion development `introspect
 Theorem 1, as `Introspection.theorem_five`.
 
 - Lean 4.36.0 with Mathlib v4.36.0.
-- 22 Lean files in `PQSB/` (plus `PQSB.lean`), 10,056 lines, 558 theorems, counted by the keyword `theorem`.
+- 23 Lean files in `PQSB/` (plus `PQSB.lean` and `Audit.lean`).
 - No `sorry`, no `native_decide`, no added axioms. Every declaration depends on at most the three
   standard axioms `propext`, `Classical.choice` and `Quot.sound`. This was checked over every
   declaration of this project in the `PQSB` namespace with `Lean.collectAxioms`.
-- Each compiled module was replayed through the standalone kernel checker `leanchecker`, one
-  module at a time.
+- Run `lake build` and `lake env lean Audit.lean` to verify all modules and printed axiom sets.
 
 ## Names and notation
 
@@ -122,6 +121,7 @@ about the earlier lock without pins, which the paper does not contain.
 | Not in the paper: earlier lock without pins | 2,205 script bytes, 201 operations, at most 90 commitments at ten positions, witness and 1,173 vbytes, ratio to an 88-commitment layout | `segwit_nopins_bytes`, `segwit_nopins_ops`, `segwit_nopins_max_commitments` (first part), `segwit_nopins_witness`, `descFactorial_ratio` | `Resources` |
 | Not in the paper: variant without pins, 121 commitments and nine positions | 2,861 script bytes, 201 operations, witness and 1,289 vbytes | `segwit_nopins_nine_selection_bytes`, `segwit_nopins_nine_bytes`, `segwit_nopins_nine_ops`, `segwit_nopins_nine_witness` | `Resources` |
 | Not in the paper: earlier lock without pins and its variant | Fees of 2,698 and 2,965 satoshis | `fees`, conjuncts 2 and 3 | `Resources` |
+| Proposition 3 (last sentence), Section 5.2.1, Section 5.2.6, Appendix E | Slot-factor multiplication; SHA-256 mod-`q` TV bias `< 2^-127.65`, mixture decomposition & full `(ZMod q)²` difference convolution bounds, `Δ_D ≤ 4`; bucketed scalar separation & conditional min-entropy `χ` (`244.99` SegWit, `249.36` Legacy); reused-subset-hash window-overlap `δ`, exact `tsum` geometric moments `E[T_ρ]` & `E[T_ρ(T_ρ - 1)]`, closed-form enclosure `Ψ_+/Ψ_model < 1.000016` (124-bit); algebraic density-ratio & numerical enclosures for correlated `(4,4,4)` `Γ ≤ 5.43` (124-bit) & `≤ 4.67` (132-bit); zero-key redraw corrections (`h=8` `< 1 + 2^-251.9`, `h=9` `< 1 + 2^-251.8` SegWit; unconditional `< 2^-220` for 124/132-bit and `< 2^-203` for 140-bit Legacy) | `prop3_slots_multiply`, `sha256ModQ_tv_le`, `sha256ModQ_tv_secp`, `sha256ModQProb_decomp`, `sha256ModQ_diff_conv_bounds`, `sha256ModQ_pair_factor_le_four`, `bucketed_windows_disjoint`, `bucketed_min_entropy_secp`, `two_window_overlap_count`, `geometric_first_moment_tsum`, `geometric_second_factorial_moment_tsum`, `reuseDelta_secp_bounds`, `correlated_gamma_density_ratio`, `correlated_gamma_124`, `correlated_gamma_132`, `psiPlus_ratio_124`, `segwit_zero_key_bounds_real`, `legacy_zero_key_error_124_132_140`, `legacy_zero_key_124_unconditional`, `legacy_zero_key_132_unconditional` | `PaperBounds` |
 
 ### Lemma 1 as stated in Lean
 
@@ -211,14 +211,17 @@ paper's informal statement have to be compared by a reader.
   its exclusion rests on the byte lengths of Script numbers (at most four) and digests (20), which
   are not modelled here. The exclusion of an argument past the pool is likewise argued in the
   paper's Appendix D and not formalized.
-- **Proposition 3**: its last sentence, that the factors of the slots multiply, and the case of
-  equal subset sizes, which the paper leaves open.
-- **Appendix E**: the reused-subset-hash correction (`δ`, `W_+`) and the moments of `T_ρ`.
-  The PQSB-legacy trial counts such as `2^28.712` are not evaluated, since they involve
-  `(1 - p)^m` with `m` near `7 · 10^7`.
+- **Correlated `(4,4,4)` probability-space construction and renewal inequality `Ψ ≤ Ψ_+`**:
+  `PaperBounds.lean` proves slot-factor multiplication (`prop3_slots_multiply`), the algebraic
+  density-ratio formula (`correlated_gamma_density_ratio`), exact window-overlap `δ` bounds,
+  exact `tsum` geometric moments (`geometric_first_moment_tsum`, `geometric_second_factorial_moment_tsum`),
+  and the closed-form numerical enclosures `Γ ≤ 5.43` / `≤ 4.67` and `Ψ_+/Ψ_model < 1.000016`,
+  taking `θ_real ≥ (1 - δ) θ₁ θ₂ θ₃` and the renewal upper bound `Ψ ≤ Ψ_+` from Section 5.2.6 /
+  Appendix E as external modeling steps. Raw PQSB-legacy trial counts such as `2^28.712` are not
+  evaluated directly.
 - **Section 8.3 (Interpreting the security level)**: security at rest and in flight, the
   comparison of forgery work with mining rewards, and the discussion of quantum attacks.
-- Section 5.2.3: the remark that zero keys occur with probability at most `2h/q`.
+- Zero-key redraw bounds for SegWit (`h=8,9`) and Legacy (`124/132/140`-bit) are proved in `PaperBounds.lean`; computational hardness and quantum/QROM security remain explicitly open.
 - QSB and PQB (Section 5.1), which the paper only describes.
 
 ## Files
@@ -247,3 +250,4 @@ paper's informal statement have to be compared by a reader.
 | `MultiPins.lean` | earlier 105-commitment multi-position pin (PPT) layout, no longer in the paper: pool rule, `μ = 1` witness, forgery targets (80/88/95/96 bits), resources, fees, and its fixed depths |
 | `MultiPins113.lean` | 113-commitment multi-position pin lock of Section 7 and Appendix D (the implementation's lock with tags, `docs/tags.md`): pool rule, arrangements as pairs, `μ = 1` witness, searches over arrangements and tags, cross-check with `p2wsh_tags.py`, forgery targets (64/72/80/88/95/96 bits), resources, sizes, fees, and the 19 fixed depths |
 | `Toy.lean` | a model of the hypotheses |
+| `PaperBounds.lean` | Proposition 3 slot multiplication, SHA-256 mod-`q` TV bias, bucketed scalar min-entropy `χ`, reused-subset-hash `δ` and `Ψ_+/Ψ_model`, correlated `(4,4,4)` `Γ` (`≤ 5.43` / `≤ 4.67`), and zero-key redraw corrections |

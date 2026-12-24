@@ -27,3 +27,4 @@ public import PQSB.PinsLevel91
 public import PQSB.MultiPins
 public import PQSB.MultiPins113
 public import PQSB.Toy
+public import PQSB.PaperBounds

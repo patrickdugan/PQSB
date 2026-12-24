@@ -32,3 +32,36 @@ import PQSB
 #print axioms PQSB.tag113_forgery_88_unconditional
 #print axioms PQSB.tag113_forgery_95_unconditional
 #print axioms PQSB.tag113_forgery_96_unconditional
+
+-- Delta_54, AlBllCllllf 224, and AllBlClllllf 424
+#print axioms PQSB.Delta_54
+#print axioms PQSB.four_Lmax_54
+#print axioms PQSB.tag224PoolRun_perm
+#print axioms PQSB.tag224PoolRun_of_depth
+#print axioms PQSB.tag224PoolRunDepth_of_tag224PoolRun
+#print axioms PQSB.tag224_targets
+#print axioms PQSB.tag224_secp_unconditional
+#print axioms PQSB.tag224_forgery_79
+#print axioms PQSB.tag224_forgery_87
+#print axioms PQSB.tag224_forgery_95
+#print axioms PQSB.tag224_resources
+#print axioms PQSB.tag224_vectors
+#print axioms PQSB.tag224_symbolic_depths
+#print axioms PQSB.tag224_rolls_shape
+#print axioms PQSB.tag224_stack_soundness_arith
+#print axioms PQSB.tag424PoolRun_perm
+#print axioms PQSB.tag424PoolRun_of_depth
+#print axioms PQSB.tag424PoolRunDepth_of_tag424PoolRun
+#print axioms PQSB.tag424_targets
+#print axioms PQSB.tag424_secp_unconditional
+#print axioms PQSB.tag424_forgery_77
+#print axioms PQSB.tag424_forgery_85
+#print axioms PQSB.tag424_forgery_93
+#print axioms PQSB.tag424_packing_condition
+#print axioms PQSB.tag424_raw_nonce_counts
+#print axioms PQSB.tag424_resources
+#print axioms PQSB.tag424_max_commitments
+#print axioms PQSB.tag424_vectors
+#print axioms PQSB.tag424_symbolic_depths
+#print axioms PQSB.tag424_rolls_shape
+#print axioms PQSB.tag424_stack_soundness_arith

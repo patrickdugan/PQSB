@@ -10,7 +10,7 @@ introspection signature of Construction 1. The companion development `introspect
 Theorem 1, as `Introspection.theorem_five`.
 
 - Lean 4.36.0 with Mathlib v4.36.0.
-- 25 Lean files in `PQSB/` (plus `PQSB.lean` and `Audit.lean`).
+- 26 Lean files in `PQSB/` (plus `PQSB.lean` and `Audit.lean`).
 - No `sorry`, no `native_decide`, no added axioms. Every declaration depends on at most the three
   standard axioms `propext`, `Classical.choice` and `Quot.sound`. This was checked over every
   declaration of this project in the `PQSB` namespace with `Lean.collectAxioms`.
@@ -122,6 +122,7 @@ about the earlier lock without pins, which the paper does not contain.
 | Not in the paper: variant without pins, 121 commitments and nine positions | 2,861 script bytes, 201 operations, witness and 1,289 vbytes | `segwit_nopins_nine_selection_bytes`, `segwit_nopins_nine_bytes`, `segwit_nopins_nine_ops`, `segwit_nopins_nine_witness` | `Resources` |
 | Not in the paper: earlier lock without pins and its variant | Fees of 2,698 and 2,965 satoshis | `fees`, conjuncts 2 and 3 | `Resources` |
 | Section 5.2.3–5.2.4, Appendix A (secp256k1 instantiation) | Kernel-checked Pocklington primality proofs for `secpQ` and `secpP`, affine curve `y² = x³ + 7`, 445-step slope-witness certificate proving `secpQ • G = 0` and `2 • R = G`, cubic non-residuacity 2-torsion freeness, concrete `CurveData secpQ Secp256k1Subgroup` (`r.val = secpR`, `c = secpP - secpQ`, `≤ 4`/`≤ 2` fiber bound; cofactor-1 `⟨G⟩ = E(𝔽_p)` is not proved), and unconditional secp256k1 corollaries | `secpQ_prime`, `secpP_prime`, `secpQ_smul_secpG`, `two_smul_secpR_pt`, `secp256k1CurveData_r_val`, `lemma1_secp_unconditional`, `legacy_search_bound_secp_unconditional`, `tag113_forgery_64_unconditional`..`96_unconditional` | `Secp256k1Prime`, `Secp256k1Cert`, `Secp256k1` |
+| Appendix A.4 & `implementation-app` tag layouts | Standalone `Δ_54` (`2^-121.418 < Δ_54 < 2^-121.417`), `AlBllCllllf 224` (`N=113, h=8, c=3, cap=2`, levels 79/87/95), and `AllBlClllllf 424` (`N=82, h=9, c=3, cap=4`, levels 77/85/93): pool rules, depth equivalence, permutation invariants, forgery bounds, resources, cross-check vectors, and kernel-checked symbolic fixed-depth runs (`tag224SymRun`, `tag424SymRun`) | `Delta_54`, `tag224PoolRun_perm`, `tag224_targets`, `tag224_forgery_79`/`87`/`95`, `tag224_resources`, `tag224_vectors`, `tag224_symbolic_depths`, `tag224_stack_soundness_arith`, `tag424PoolRun_perm`, `tag424_targets`, `tag424_forgery_77`/`85`/`93`, `tag424_packing_condition`, `tag424_raw_nonce_counts`, `tag424_resources`, `tag424_vectors`, `tag424_symbolic_depths`, `tag424_stack_soundness_arith` | `ExtraTags` |
 
 ### Lemma 1 as stated in Lean
 
@@ -258,3 +259,4 @@ paper's informal statement have to be compared by a reader.
 | `Secp256k1Prime.lean` | kernel-checked Pocklington primality certificates proving `secpQ.Prime` (`Fact secpQ.Prime`) and `secpP.Prime` (`Fact secpP.Prime`) |
 | `Secp256k1Cert.lean` | 445-step zero-subtraction affine slope-witness certificate data for `secpQ • G = 0` and `2 • R = G` |
 | `Secp256k1.lean` | concrete secp256k1 curve `y² = x³ + 7`, cubic non-residuacity 2-torsion freeness, `Secp256k1Subgroup`, `secp256k1CurveData : CurveData secpQ Secp256k1Subgroup`, and unconditional secp256k1 corollaries |
+| `ExtraTags.lean` | standalone `Delta_54`, `AlBllCllllf 224` (79/87/95-bit, `N=113, h=8, cap=2`), and `AllBlClllllf 424` (77/85/93-bit, `N=82, h=9, cap=4`) |

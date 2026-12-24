@@ -10,12 +10,11 @@ introspection signature of Construction 1. The companion development `introspect
 Theorem 1, as `Introspection.theorem_five`.
 
 - Lean 4.36.0 with Mathlib v4.36.0.
-- 22 Lean files in `PQSB/` (plus `PQSB.lean`), 10,056 lines, 558 theorems, counted by the keyword `theorem`.
+- 28 Lean files in `PQSB/` (plus `PQSB.lean` and `Audit.lean`).
 - No `sorry`, no `native_decide`, no added axioms. Every declaration depends on at most the three
   standard axioms `propext`, `Classical.choice` and `Quot.sound`. This was checked over every
   declaration of this project in the `PQSB` namespace with `Lean.collectAxioms`.
-- Each compiled module was replayed through the standalone kernel checker `leanchecker`, one
-  module at a time.
+- Run `lake build` and `lake env lean Audit.lean` to verify all modules and printed axiom sets.
 
 ## Names and notation
 
@@ -122,6 +121,10 @@ about the earlier lock without pins, which the paper does not contain.
 | Not in the paper: earlier lock without pins | 2,205 script bytes, 201 operations, at most 90 commitments at ten positions, witness and 1,173 vbytes, ratio to an 88-commitment layout | `segwit_nopins_bytes`, `segwit_nopins_ops`, `segwit_nopins_max_commitments` (first part), `segwit_nopins_witness`, `descFactorial_ratio` | `Resources` |
 | Not in the paper: variant without pins, 121 commitments and nine positions | 2,861 script bytes, 201 operations, witness and 1,289 vbytes | `segwit_nopins_nine_selection_bytes`, `segwit_nopins_nine_bytes`, `segwit_nopins_nine_ops`, `segwit_nopins_nine_witness` | `Resources` |
 | Not in the paper: earlier lock without pins and its variant | Fees of 2,698 and 2,965 satoshis | `fees`, conjuncts 2 and 3 | `Resources` |
+| Section 5.2.3–5.2.4, Appendix A (secp256k1 instantiation) | Kernel-checked Pocklington primality proofs for `secpQ` and `secpP`, affine curve `y² = x³ + 7`, 445-step slope-witness certificate proving `secpQ • G = 0` and `2 • R = G`, cubic non-residuacity 2-torsion freeness, concrete `CurveData secpQ Secp256k1Subgroup` (`r.val = secpR`, `c = secpP - secpQ`, `≤ 4`/`≤ 2` fiber bound), and unconditional secp256k1 corollaries | `secpQ_prime`, `secpP_prime`, `secpQ_smul_secpG`, `two_smul_secpR_pt`, `secp256k1CurveData_r_val`, `lemma1_secp_unconditional`, `legacy_search_bound_secp_unconditional`, `tag113_forgery_64_unconditional`..`96_unconditional` | `Secp256k1Prime`, `Secp256k1Cert`, `Secp256k1` |
+| Appendix A.4 & `implementation-app` tag layouts | Standalone `Δ_54` (`2^-121.418 < Δ_54 < 2^-121.417`), `AlBllCllllf 224` (`N=113, h=8, c=3, cap=2`, levels 79/87/95), and `AllBlClllllf 424` (`N=82, h=9, c=3, cap=4`, levels 77/85/93): pool rules, depth equivalence, permutation invariants, forgery bounds, resources, and cross-check vectors | `Delta_54`, `tag224PoolRun_perm`, `tag224_targets`, `tag224_forgery_79`/`87`/`95`, `tag224_resources`, `tag224_vectors`, `tag424PoolRun_perm`, `tag424_targets`, `tag424_forgery_77`/`85`/`93`, `tag424_packing_condition`, `tag424_raw_nonce_counts`, `tag424_resources`, `tag424_vectors` | `ExtraTags` |
+| Proposition 3 (last sentence), Section 5.2.1, Section 5.2.6, Appendix E | Slot-factor multiplication; SHA-256 mod-`q` TV bias `< 2^-127.65`, `p_D` factor, `Δ_D ≤ 4`; bucketed scalar separation & conditional min-entropy `χ` (`244.99` SegWit, `249.36` Legacy); reused-subset-hash window-overlap `δ`, `Ψ_+/Ψ_model < 1.000016` (124-bit); correlated `(4,4,4)` `Γ ≤ 5.43` (124-bit) & `≤ 4.67` (132-bit); zero-key redraw corrections (`1 + 2^-251.8` SegWit, `< 2^-220` Legacy) | `prop3_slots_multiply`, `sha256ModQ_tv_le`, `sha256ModQ_tv_secp`, `sha256ModQ_pair_factor_le_four`, `bucketed_windows_disjoint`, `bucketed_min_entropy_secp`, `reuseDelta_secp_bounds`, `correlated_gamma_density_ratio`, `correlated_gamma_124`, `correlated_gamma_132`, `psiPlus_ratio_124`, `segwit_zero_key_factor`, `legacy_zero_key_error_124_132` | `PaperBounds` |
+| Appendix D ("Stack soundness") & **Lemma 2** (Appendix C.2, PQSB-legacy implementation soundness) | Byte-length-aware SegWit stack model (`≤ 4`-byte `CScriptNum`, 20-byte digests/originals, 33/65-byte pubkeys, `CLEANSTACK`) covering Appendix D items 1–3 across `422`, `224`, `424`; PQSB-legacy scalar-check dichotomy, collected-signature block invariant, boundary barrier, and constructive witness/collision extraction | `segwit_roll_above_fails`, `segwit_cleanup_below_fails`, `segwit_fixed_roll_misses_originals`, `segwit_cleanstack_witness_count`, `segwit_all_layouts_stack_soundness`, `segwit_variable_rolls_hit_pool`, `legacy_scalar_check_dichotomy`, `legacy_block_size_forces_all_outside`, `legacy_boundary_barrier`, `lemma2_legacy_soundness` | `ScriptSoundness` |
 
 ### Lemma 1 as stated in Lean
 
@@ -155,10 +158,15 @@ paper's informal statement have to be compared by a reader.
    and a first-component map `xc : E → ZMod q`. The structure `CurveData` assumes that opposite
    points share a first component, and that a first component `x` has at most two nonzero
    points, or four when `x < c` (`c = p_curve - q`). These are the facts used in Appendix A.
-   Nothing about discrete logarithms is assumed. The secp256k1 group order, its primality, the
-   fiber bound and the value of `r = xcoord(G/2)` are hypotheses, not theorems. The value of
-   `secpR` was checked outside Lean by computing `R = κG` and confirming `R + R = G`.
-   `Toy.lean` gives a model for every odd prime, so the hypotheses are consistent.
+   Nothing about discrete logarithms is assumed. `Secp256k1Prime.lean`, `Secp256k1Cert.lean`, and
+   `Secp256k1.lean` now discharge all of these hypotheses unconditionally for the real secp256k1
+   curve: kernel-checked Pocklington certificates prove `secpQ.Prime` and `secpP.Prime`, a
+   445-step affine slope-witness certificate proves `secpQ • G = 0` and `2 • R = G` on
+   `y² = x³ + 7`, cubic non-residuacity proves 2-torsion freeness, and `secp256k1CurveData`
+   constructs an explicit `CurveData secpQ Secp256k1Subgroup` instance with `r.val = secpR` and
+   `c = secpP - secpQ`. The earlier parametric theorems remain untouched alongside unconditional
+   secp256k1 corollaries (`lemma1_secp_unconditional`, `tag113_forgery_*_unconditional`, etc.).
+   `Toy.lean` also gives a model for every odd prime.
 2. **ECDSA verification** is the predicate `ECV` of the opening of Section 5: `Q ≠ 0`,
    `r, s ≠ 0`, `U = s⁻¹(yG + rQ) ≠ 0`, `xcoord(U) = r`. Signature scalars are integers in
    `[1, q-1]`.
@@ -184,42 +192,13 @@ paper's informal statement have to be compared by a reader.
 
 ## Not formalized in this library
 
-- **Theorem 1** (Section 3.3) is proved in `introspection-lean`, not here. **Corollary 1**
-  (Section 3.4, security with retries) is not in this library.
-- **Theorem 2 as a whole** (One-time unforgeability in Script, Section 4.6; proof in
-  Appendix F). The game of Definition 3, the malleable multi-time signature of Definition 4,
-  the simulatable search of Definition 5, the nonce term `ε_ρ` with the coupling of signing to
-  fresh labels (Step 1), and the base-signature term `ε_H` (Step 2) are not modelled. What is
-  proved is the last term: the per-label bounds `α` and the adaptive search bound
-  `(Q+1) ∏ α_i` (Step 3).
-- **Proposition 1** (commit-and-reveal signatures, Section 4.2) is proved in `introspection-lean`
-  for plain commitments, not here.
-- **Lemma 2** (Implementation soundness, Appendix C.3) and the stack-soundness argument for
-  PQSB-segwit (Appendix D, "Stack soundness"). Both need a formal semantics of the
-  Bitcoin Script interpreter (stack operations, `CHECKMULTISIG`, `CHECKSIG` pubkey parsing,
-  `CLEANSTACK`, signature hashing with `FindAndDelete` and `CODESEPARATOR`). Only the
-  depth/margin arithmetic and symbolic stack-layout invariants that those arguments rely on
-  are checked (`legacy_depths`, `legacy_boundary`, `ppt_symbolic_depths`,
-  `ppt_stack_soundness_arith`, and the resource counts of both constructions).
-- **PQSB-segwit**: the Monte Carlo fractions `p_val ≈ 0.5118` and `f ≈ 0.6397` (`μ = 1`) /
-  `0.8840` (`μ = 2`) for the 113-commitment lock (`0.4351`, `0.5722` and `0.8547` for the
-  earlier 105-commitment layout, and the earlier `0.95` factor for the 79-commitment layout); consensus Script interpreter execution of the pool rule; and hashes
-  and tags, which are not modelled, entries being indices.
-- **The 113-commitment lock** (`MultiPins113.lean`): the Monte Carlo fraction `p_tot`, the
-  Script interpreter, and a variable `OP_ROLL` argument outside the pool. The model rejects such
-  an argument. In the script, an argument below the pool brings a witness number to the top, and
-  its exclusion rests on the byte lengths of Script numbers (at most four) and digests (20), which
-  are not modelled here. The exclusion of an argument past the pool is likewise argued in the
-  paper's Appendix D and not formalized.
-- **Proposition 3**: its last sentence, that the factors of the slots multiply, and the case of
-  equal subset sizes, which the paper leaves open.
-- **Appendix E**: the reused-subset-hash correction (`δ`, `W_+`) and the moments of `T_ρ`.
-  The PQSB-legacy trial counts such as `2^28.712` are not evaluated, since they involve
-  `(1 - p)^m` with `m` near `7 · 10^7`.
+- **Theorem 1, Corollary 1, Theorem 2 (finite and unbounded $T \to \infty$), Proposition 1 (plain and hash-chain), nonzero $\varepsilon_{\mathrm{hid}}$, and end-to-end PQSB-SegWit/Legacy protocol instantiation** are formalized in the companion development `Paper/introspection-lean` rather than here; this library supplies the concrete secp256k1 curve, `α`, `Δ_D`, resource, and Script stack-soundness theorems.
+- **Full Bitcoin Core consensus Script interpreter** (byte-level opcode VM, `FindAndDelete`, `CODESEPARATOR`, strict-DER signature parser, consensus `CHECKMULTISIG`/`CHECKSIG` sighash serialization): `ScriptSoundness.lean` formalizes an abstract byte-length-aware stack model discharging Appendix D items 1–3 (including out-of-pool variable `OP_ROLL` exclusion via `≤ 4`-byte `CScriptNum` vs 20-byte digest and 33/65-byte pubkey lengths) and Lemma 2's stack-invariant and witness/collision extraction (`lemma2_legacy_soundness`), rather than a bit-exact Bitcoin Core interpreter.
+- **PQSB-segwit empirical Monte Carlo fractions**: `p_val ≈ 0.5118`, `f ≈ 0.6397` (`μ = 1`) / `0.8840` (`μ = 2`) for the 113-commitment lock (and empirical `p_tot` factors for `422`, `224`, `424`, `105`, and `79` layouts) remain empirical estimates outside the Lean proofs.
 - **Section 8.3 (Interpreting the security level)**: security at rest and in flight, the
-  comparison of forgery work with mining rewards, and the discussion of quantum attacks.
-- Section 5.2.3: the remark that zero keys occur with probability at most `2h/q`.
-- QSB and PQB (Section 5.1), which the paper only describes.
+  comparison of forgery work with mining rewards, and the discussion of quantum attacks. No
+  computational hardness or quantum security claim is proved in Lean.
+- **QSB and PQB (Section 5.1)** concrete instantiations, which the paper only sketches (though `Paper/introspection-lean/Introspection/Script/HiddenOracle.lean` formalizes the general hidden-oracle $\varepsilon_{\mathrm{hid}}$ Theorem 2 reduction).
 
 ## Files
 
@@ -247,3 +226,9 @@ paper's informal statement have to be compared by a reader.
 | `MultiPins.lean` | earlier 105-commitment multi-position pin (PPT) layout, no longer in the paper: pool rule, `μ = 1` witness, forgery targets (80/88/95/96 bits), resources, fees, and its fixed depths |
 | `MultiPins113.lean` | 113-commitment multi-position pin lock of Section 7 and Appendix D (the implementation's lock with tags, `docs/tags.md`): pool rule, arrangements as pairs, `μ = 1` witness, searches over arrangements and tags, cross-check with `p2wsh_tags.py`, forgery targets (64/72/80/88/95/96 bits), resources, sizes, fees, and the 19 fixed depths |
 | `Toy.lean` | a model of the hypotheses |
+| `Secp256k1Prime.lean` | kernel-checked Pocklington primality certificates proving `secpQ.Prime` (`Fact secpQ.Prime`) and `secpP.Prime` (`Fact secpP.Prime`) |
+| `Secp256k1Cert.lean` | 445-step zero-subtraction affine slope-witness certificate data for `secpQ • G = 0` and `2 • R = G` |
+| `Secp256k1.lean` | concrete secp256k1 curve `y² = x³ + 7`, cubic non-residuacity 2-torsion freeness, `Secp256k1Subgroup`, `secp256k1CurveData : CurveData secpQ Secp256k1Subgroup`, and unconditional secp256k1 corollaries |
+| `ExtraTags.lean` | standalone `Delta_54`, `AlBllCllllf 224` (79/87/95-bit, `N=113, h=8, cap=2`), and `AllBlClllllf 424` (77/85/93-bit, `N=82, h=9, cap=4`) |
+| `PaperBounds.lean` | Proposition 3 slot multiplication, SHA-256 mod-`q` TV bias, bucketed scalar min-entropy `χ`, reused-subset-hash `δ` and `Ψ_+/Ψ_model`, correlated `(4,4,4)` `Γ` (`≤ 5.43` / `≤ 4.67`), and zero-key redraw corrections |
+| `ScriptSoundness.lean` | byte-length-aware SegWit Script stack soundness (Appendix D items 1–3 across `422`, `224`, `424`) and Lemma 2 (`lem:impl`, Appendix C.2 PQSB-legacy stack soundness & extraction) |

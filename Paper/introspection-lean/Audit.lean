@@ -86,3 +86,46 @@ import Introspection
 #print axioms Introspection.Malleable.HashChain.guesserLink_advantage_ge
 #print axioms Introspection.Malleable.HashChain.example_twoLink_le
 #print axioms Introspection.Malleable.HashChain.example_threeLink_le
+
+#check @Introspection.Retry.corollary_one_unbounded
+#print axioms Introspection.Retry.unboundedAdvantage_eq_tsum
+#print axioms Introspection.Retry.tendsto_winWithinProb
+#print axioms Introspection.Retry.retry_bound_unbounded
+#print axioms Introspection.Retry.corollary_one_unbounded
+#print axioms Introspection.Retry.limsup_retry_le
+#print axioms Introspection.Retry.ideal_all_fail_tendsto_zero
+
+#check @Introspection.Script.Construction.unforgeable_unbounded
+#print axioms Introspection.Script.Construction.unboundedAdvantage_eq_tsum
+#print axioms Introspection.Script.Construction.tendsto_advantageWithin
+#print axioms Introspection.Script.Construction.unforgeable_unbounded
+#print axioms Introspection.Script.Construction.limsup_advantage_le
+#print axioms Introspection.Script.Construction.retry_compose_unbounded_budgeted
+#print axioms Introspection.Script.Construction.ideal_all_fail_tendsto_zero
+
+#check @Introspection.Script.HiddenConstruction.unforgeable_hiding_unbounded
+#print axioms Introspection.Script.HiddenConstruction.step2_decay_hiding
+#print axioms Introspection.Script.HiddenConstruction.unforgeable_hiding_uniform_exact
+#print axioms Introspection.Script.HiddenConstruction.unforgeable_hiding_uniform
+#print axioms Introspection.Script.HiddenConstruction.unforgeable_hiding_unbounded
+#print axioms Introspection.Script.HiddenConstruction.retry_compose_hiding_budgeted
+#print axioms Introspection.Script.HiddenConstruction.retry_compose_hiding_unbounded_budgeted
+#print axioms Introspection.Script.HiddenConstruction.ofConstruction_hidAdvantage_eq_zero
+#print axioms Introspection.Script.HiddenToy.simulatableVis
+#print axioms Introspection.Script.HiddenToy.probingAdversary_hidAdvantage
+#print axioms Introspection.Script.HiddenToy.unforgeable_hiding_unbounded_fixture
+
+#check @Introspection.Script.PQSBInstantiation.SegWitParams.pqsb_segwit_end_to_end_unbounded
+#check @Introspection.Script.PQSBInstantiation.LegacyParams.pqsb_legacy_end_to_end_unbounded
+#print axioms Introspection.Script.PQSBInstantiation.bucketSecrets_injective
+#print axioms Introspection.Script.PQSBInstantiation.bucketSecrets_guessBound
+#print axioms Introspection.Script.PQSBInstantiation.advantage_raw_le_inj_add_collision
+#print axioms Introspection.Script.PQSBInstantiation.unboundedAdvantage_raw_le_inj_add_collision
+#print axioms Introspection.Script.PQSBInstantiation.SegWitParams.simulatable
+#print axioms Introspection.Script.PQSBInstantiation.SegWitParams.forgerBound
+#print axioms Introspection.Script.PQSBInstantiation.SegWitParams.pqsb_segwit_end_to_end_finite
+#print axioms Introspection.Script.PQSBInstantiation.SegWitParams.pqsb_segwit_end_to_end_unbounded
+#print axioms Introspection.Script.PQSBInstantiation.LegacyParams.simulatable
+#print axioms Introspection.Script.PQSBInstantiation.LegacyParams.forgerBound
+#print axioms Introspection.Script.PQSBInstantiation.LegacyParams.pqsb_legacy_end_to_end_finite
+#print axioms Introspection.Script.PQSBInstantiation.LegacyParams.pqsb_legacy_end_to_end_unbounded

@@ -102,3 +102,23 @@ import Introspection
 #print axioms Introspection.Script.Construction.limsup_advantage_le
 #print axioms Introspection.Script.Construction.retry_compose_unbounded_budgeted
 #print axioms Introspection.Script.Construction.ideal_all_fail_tendsto_zero
+
+#check @Introspection.Script.PQSBInstantiation.SegWitParams.pqsb_segwit_end_to_end_unbounded
+#check @Introspection.Script.PQSBInstantiation.LegacyParams.pqsb_legacy_end_to_end_unbounded
+#print axioms Introspection.Script.PQSBInstantiation.bucketSecrets_injective
+#print axioms Introspection.Script.PQSBInstantiation.bucketSecrets_guessBound
+#print axioms Introspection.Script.PQSBInstantiation.advantage_raw_le_inj_add_collision
+#print axioms Introspection.Script.PQSBInstantiation.unboundedAdvantage_raw_le_inj_add_collision
+#print axioms Introspection.Script.PQSBInstantiation.SegWitParams.honest_verifies
+#print axioms Introspection.Script.PQSBInstantiation.SegWitParams.simulatable
+#print axioms Introspection.Script.PQSBInstantiation.SegWitParams.forgerBound
+#print axioms Introspection.Script.PQSBInstantiation.SegWitParams.pqsb_segwit_end_to_end_finite
+#print axioms Introspection.Script.PQSBInstantiation.SegWitParams.pqsb_segwit_end_to_end_unbounded
+#print axioms Introspection.Script.PQSBInstantiation.LegacyParams.honest_verifies
+#print axioms Introspection.Script.PQSBInstantiation.LegacyParams.variant_selections_fixed
+#print axioms Introspection.Script.PQSBInstantiation.LegacyParams.simulatable
+#print axioms Introspection.Script.PQSBInstantiation.LegacyParams.forgerBound
+#print axioms Introspection.Script.PQSBInstantiation.LegacyParams.pqsb_legacy_end_to_end_finite
+#print axioms Introspection.Script.PQSBInstantiation.LegacyParams.pqsb_legacy_end_to_end_unbounded
+#print axioms Introspection.Script.PQSBInstantiation.SanityFixtures.segwitFixture_nontrivial
+#print axioms Introspection.Script.PQSBInstantiation.SanityFixtures.legacyFixture_nontrivial

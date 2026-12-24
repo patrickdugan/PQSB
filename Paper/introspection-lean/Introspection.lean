@@ -10,6 +10,7 @@ import Introspection.Script.RetrySanity
 import Introspection.Script.Signer
 import Introspection.Script.Toy
 import Introspection.Script.Unbounded
+import Introspection.Script.HiddenOracle
 import Introspection.Malleable.CommitReveal
 import Introspection.Malleable.CommitRevealExample
 import Introspection.Malleable.HashChain

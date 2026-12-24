@@ -102,3 +102,19 @@ import Introspection
 #print axioms Introspection.Script.Construction.limsup_advantage_le
 #print axioms Introspection.Script.Construction.retry_compose_unbounded_budgeted
 #print axioms Introspection.Script.Construction.ideal_all_fail_tendsto_zero
+
+#check @Introspection.Script.HiddenConstruction.unforgeable_hiding_unbounded
+#print axioms Introspection.Script.HiddenConstruction.swapOff_involutive
+#print axioms Introspection.Script.HiddenConstruction.single_round_hiding_le
+#print axioms Introspection.Script.HiddenConstruction.step2_decay_hiding
+#print axioms Introspection.Script.HiddenConstruction.unforgeable_hiding_uniform_exact
+#print axioms Introspection.Script.HiddenConstruction.unforgeable_hiding_uniform
+#print axioms Introspection.Script.HiddenConstruction.unforgeable_hiding_unbounded
+#print axioms Introspection.Script.HiddenConstruction.retry_compose_hiding_budgeted
+#print axioms Introspection.Script.HiddenConstruction.retry_compose_hiding_unbounded_budgeted
+#print axioms Introspection.Script.HiddenConstruction.ofConstruction_hidAdvantage_eq_zero
+#print axioms Introspection.Script.HiddenToy.honest_verifies
+#print axioms Introspection.Script.HiddenToy.forgerBound
+#print axioms Introspection.Script.HiddenToy.simulatableVis
+#print axioms Introspection.Script.HiddenToy.probingAdversary_hidAdvantage
+#print axioms Introspection.Script.HiddenToy.unforgeable_hiding_unbounded_fixture

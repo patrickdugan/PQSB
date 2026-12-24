@@ -27,3 +27,6 @@ public import PQSB.PinsLevel91
 public import PQSB.MultiPins
 public import PQSB.MultiPins113
 public import PQSB.Toy
+public import PQSB.Secp256k1Prime
+public import PQSB.Secp256k1Cert
+public import PQSB.Secp256k1

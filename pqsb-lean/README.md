@@ -10,12 +10,11 @@ introspection signature of Construction 1. The companion development `introspect
 Theorem 1, as `Introspection.theorem_five`.
 
 - Lean 4.36.0 with Mathlib v4.36.0.
-- 22 Lean files in `PQSB/` (plus `PQSB.lean`), 10,056 lines, 558 theorems, counted by the keyword `theorem`.
+- 25 Lean files in `PQSB/` (plus `PQSB.lean` and `Audit.lean`).
 - No `sorry`, no `native_decide`, no added axioms. Every declaration depends on at most the three
   standard axioms `propext`, `Classical.choice` and `Quot.sound`. This was checked over every
   declaration of this project in the `PQSB` namespace with `Lean.collectAxioms`.
-- Each compiled module was replayed through the standalone kernel checker `leanchecker`, one
-  module at a time.
+- Run `lake build` and `lake env lean Audit.lean` to verify all modules and printed axiom sets.
 
 ## Names and notation
 
@@ -122,6 +121,7 @@ about the earlier lock without pins, which the paper does not contain.
 | Not in the paper: earlier lock without pins | 2,205 script bytes, 201 operations, at most 90 commitments at ten positions, witness and 1,173 vbytes, ratio to an 88-commitment layout | `segwit_nopins_bytes`, `segwit_nopins_ops`, `segwit_nopins_max_commitments` (first part), `segwit_nopins_witness`, `descFactorial_ratio` | `Resources` |
 | Not in the paper: variant without pins, 121 commitments and nine positions | 2,861 script bytes, 201 operations, witness and 1,289 vbytes | `segwit_nopins_nine_selection_bytes`, `segwit_nopins_nine_bytes`, `segwit_nopins_nine_ops`, `segwit_nopins_nine_witness` | `Resources` |
 | Not in the paper: earlier lock without pins and its variant | Fees of 2,698 and 2,965 satoshis | `fees`, conjuncts 2 and 3 | `Resources` |
+| Section 5.2.3–5.2.4, Appendix A (secp256k1 instantiation) | Kernel-checked Pocklington primality proofs for `secpQ` and `secpP`, affine curve `y² = x³ + 7`, 445-step slope-witness certificate proving `secpQ • G = 0` and `2 • R = G`, cubic non-residuacity 2-torsion freeness, concrete `CurveData secpQ Secp256k1Subgroup` (`r.val = secpR`, `c = secpP - secpQ`, `≤ 4`/`≤ 2` fiber bound; cofactor-1 `⟨G⟩ = E(𝔽_p)` is not proved), and unconditional secp256k1 corollaries | `secpQ_prime`, `secpP_prime`, `secpQ_smul_secpG`, `two_smul_secpR_pt`, `secp256k1CurveData_r_val`, `lemma1_secp_unconditional`, `legacy_search_bound_secp_unconditional`, `tag113_forgery_64_unconditional`..`96_unconditional` | `Secp256k1Prime`, `Secp256k1Cert`, `Secp256k1` |
 
 ### Lemma 1 as stated in Lean
 
@@ -155,10 +155,18 @@ paper's informal statement have to be compared by a reader.
    and a first-component map `xc : E → ZMod q`. The structure `CurveData` assumes that opposite
    points share a first component, and that a first component `x` has at most two nonzero
    points, or four when `x < c` (`c = p_curve - q`). These are the facts used in Appendix A.
-   Nothing about discrete logarithms is assumed. The secp256k1 group order, its primality, the
-   fiber bound and the value of `r = xcoord(G/2)` are hypotheses, not theorems. The value of
-   `secpR` was checked outside Lean by computing `R = κG` and confirming `R + R = G`.
-   `Toy.lean` gives a model for every odd prime, so the hypotheses are consistent.
+   Nothing about discrete logarithms is assumed. `Secp256k1Prime.lean`, `Secp256k1Cert.lean`, and
+   `Secp256k1.lean` now discharge all of these hypotheses unconditionally for the prime-order
+   generator subgroup `Secp256k1Subgroup = ⟨G⟩` of the real secp256k1 curve: kernel-checked
+   Pocklington certificates prove `secpQ.Prime` and `secpP.Prime`, a 445-step affine
+   slope-witness certificate proves `secpQ • G = 0` and `2 • R = G` on `y² = x³ + 7`, cubic
+   non-residuacity proves 2-torsion freeness, and `secp256k1CurveData` constructs an explicit
+   `CurveData secpQ Secp256k1Subgroup` instance with `r.val = secpR` and `c = secpP - secpQ`
+   (cofactor `1`, i.e., `⟨G⟩ = secpW.Point` via Hasse's bound, is not proved in Lean; `ECDSA.lean`
+   quantifies over the prime-order group `E`, which `Secp256k1Subgroup` satisfies directly).
+   The earlier parametric theorems remain untouched alongside unconditional secp256k1 corollaries
+   (`lemma1_secp_unconditional`, `tag113_forgery_*_unconditional`, etc.).
+   `Toy.lean` also gives a model for every odd prime.
 2. **ECDSA verification** is the predicate `ECV` of the opening of Section 5: `Q ≠ 0`,
    `r, s ≠ 0`, `U = s⁻¹(yG + rQ) ≠ 0`, `xcoord(U) = r`. Signature scalars are integers in
    `[1, q-1]`.
@@ -247,3 +255,6 @@ paper's informal statement have to be compared by a reader.
 | `MultiPins.lean` | earlier 105-commitment multi-position pin (PPT) layout, no longer in the paper: pool rule, `μ = 1` witness, forgery targets (80/88/95/96 bits), resources, fees, and its fixed depths |
 | `MultiPins113.lean` | 113-commitment multi-position pin lock of Section 7 and Appendix D (the implementation's lock with tags, `docs/tags.md`): pool rule, arrangements as pairs, `μ = 1` witness, searches over arrangements and tags, cross-check with `p2wsh_tags.py`, forgery targets (64/72/80/88/95/96 bits), resources, sizes, fees, and the 19 fixed depths |
 | `Toy.lean` | a model of the hypotheses |
+| `Secp256k1Prime.lean` | kernel-checked Pocklington primality certificates proving `secpQ.Prime` (`Fact secpQ.Prime`) and `secpP.Prime` (`Fact secpP.Prime`) |
+| `Secp256k1Cert.lean` | 445-step zero-subtraction affine slope-witness certificate data for `secpQ • G = 0` and `2 • R = G` |
+| `Secp256k1.lean` | concrete secp256k1 curve `y² = x³ + 7`, cubic non-residuacity 2-torsion freeness, `Secp256k1Subgroup`, `secp256k1CurveData : CurveData secpQ Secp256k1Subgroup`, and unconditional secp256k1 corollaries |

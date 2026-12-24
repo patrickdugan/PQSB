@@ -86,3 +86,19 @@ import Introspection
 #print axioms Introspection.Malleable.HashChain.guesserLink_advantage_ge
 #print axioms Introspection.Malleable.HashChain.example_twoLink_le
 #print axioms Introspection.Malleable.HashChain.example_threeLink_le
+
+#check @Introspection.Retry.corollary_one_unbounded
+#print axioms Introspection.Retry.unboundedAdvantage_eq_tsum
+#print axioms Introspection.Retry.tendsto_winWithinProb
+#print axioms Introspection.Retry.retry_bound_unbounded
+#print axioms Introspection.Retry.corollary_one_unbounded
+#print axioms Introspection.Retry.limsup_retry_le
+#print axioms Introspection.Retry.ideal_all_fail_tendsto_zero
+
+#check @Introspection.Script.Construction.unforgeable_unbounded
+#print axioms Introspection.Script.Construction.unboundedAdvantage_eq_tsum
+#print axioms Introspection.Script.Construction.tendsto_advantageWithin
+#print axioms Introspection.Script.Construction.unforgeable_unbounded
+#print axioms Introspection.Script.Construction.limsup_advantage_le
+#print axioms Introspection.Script.Construction.retry_compose_unbounded_budgeted
+#print axioms Introspection.Script.Construction.ideal_all_fail_tendsto_zero
